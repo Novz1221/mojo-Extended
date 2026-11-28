@@ -1413,9 +1413,11 @@ public class SocialOverlay {
                 running = false;
                 return;
             }
-            refreshMembers();
-            if (page == PAGE_VOICE && voiceRoom == null) loadRooms();
-            if (page == PAGE_CHAT) loadMessages();
+            try {
+                refreshMembers();
+                if (page == PAGE_VOICE && voiceRoom == null) loadRooms();
+                if (page == PAGE_CHAT) loadMessages();
+            } catch (Throwable ignored) { }
             h.postDelayed(this, POLL_MS);
         }
     };
@@ -1484,7 +1486,9 @@ public class SocialOverlay {
                 notifRunning = false;
                 return;
             }
-            pollNotifs();
+            try {
+                pollNotifs();
+            } catch (Throwable ignored) { }
             h.postDelayed(this, NOTIF_MS);
         }
     };

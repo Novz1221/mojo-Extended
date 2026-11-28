@@ -102,7 +102,8 @@ public class ControlLayout extends FrameLayout {
 
 		removeAllButtons();
 		if(mLayout != null) {
-			mLayout.mControlDataList = null;
+			// layout yang sama dimuat ulang (ganti ukuran tombol): jangan kosongkan daftar tombolnya
+			if(mLayout != controlLayout) mLayout.mControlDataList = null;
 			mLayout = null;
 		}
 

@@ -548,6 +548,18 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
                 public void onButtonTransparencyChanged() {
                     mControlLayout.updateButtonOpacity();
                 }
+
+                @Override
+                public void onButtonSizeChanged() {
+                    // muat ulang tombol dengan ukuran baru (PREF_BUTTONSIZE)
+                    try {
+                        if (mControlLayout.getLayout() != null) {
+                            mControlLayout.loadLayout(mControlLayout.getLayout());
+                        }
+                    } catch (Throwable t) {
+                        Toast.makeText(GameActivity.this, "Gagal mengubah ukuran tombol: " + t, Toast.LENGTH_LONG).show();
+                    }
+                }
             };
         }
         mQuickSettingSideDialog.appear(true);
