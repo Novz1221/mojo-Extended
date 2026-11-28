@@ -498,6 +498,8 @@ public class LyricsOverlay {
     }
 
     private void updateTicker() {
+        // dipanggil dari onWindowVisibilityChanged saat root baru ditempel, sebelum pill selesai dibuat
+        if (eq == null || pill == null || lineView == null) return;
         eq.setPlaying(playing);
         if (!playing) {
             clearWords();
