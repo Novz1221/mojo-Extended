@@ -1,0 +1,10 @@
+--- a/app_mojo/build.gradle	2026-11-29 09:45:51.639936691 +0000
++++ b/app_mojo/build.gradle	2026-11-29 09:45:51.647936691 +0000
+@@ -168,6 +168,7 @@
+             useLegacyPackaging = true
+         }
+         pickFirst '**/libbytehook.so'
++        pickFirst '**/libc++_shared.so'
+     }
+ 
+     buildFeatures {
