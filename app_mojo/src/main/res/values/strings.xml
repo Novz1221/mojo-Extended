@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <!-- App name part -->
-    <string name="app_short_name">MJExtended 2.2</string>
+    <string name="app_short_name">MJExtended</string>
 
     <!-- Action bar part -->
 
@@ -675,6 +675,9 @@
     <string name="m3_no_files">No downloadable files found for your selected version.</string>
     <string name="m3_downloading">Downloading %1$s</string>
     <string name="m3_installed_to">Installed into the %1$s folder</string>
+    <string name="m3_checking_deps">Memeriksa dependensi %1$s</string>
+    <string name="m3_deps_installed">%1$d dependensi ikut terpasang</string>
+    <string name="m3_deps_failed">Dependensi gagal dipasang: %1$s</string>
     <string name="m3_type_release">Release</string>
     <string name="m3_type_snapshot">Snapshot</string>
     <string name="settings_title_format">Settings - %1$s</string>
