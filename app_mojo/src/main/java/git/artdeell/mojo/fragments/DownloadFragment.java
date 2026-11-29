@@ -1,727 +1,958 @@
-package git.artdeell.mojo.contentbrowser;
+package git.artdeell.mojo.fragments;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.graphics.drawable.Drawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.KeyEvent;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.TextView;
+import android.widget.Toast;
 
-import git.artdeell.mojo.modding.modpacks.api.ApiHandler;
+import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.drawable.DrawableCompat;
+import androidx.fragment.app.Fragment;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
-import java.text.ParseException;
+import com.kdt.mcgui.ProgressLayout;
+
+import git.artdeell.mojo.JVersionList;
+import git.artdeell.mojo.MojoApplication;
+import git.artdeell.mojo.R;
+import git.artdeell.mojo.Tools;
+import git.artdeell.mojo.contentbrowser.ContentApi;
+import git.artdeell.mojo.contentbrowser.ContentVersionPanel;
+import git.artdeell.mojo.contentbrowser.ImageLoader;
+import git.artdeell.mojo.extra.ExtraConstants;
+import git.artdeell.mojo.utils.Fluid;
+import git.artdeell.mojo.extra.ExtraCore;
+import git.artdeell.mojo.instances.Instance;
+import git.artdeell.mojo.instances.Instances;
+import git.artdeell.mojo.modding.modpacks.api.CommonApi;
+import git.artdeell.mojo.modding.modpacks.api.ModpackApi;
+import git.artdeell.mojo.modding.modpacks.models.Constants;
+import git.artdeell.mojo.modding.modpacks.models.ModDetail;
+import git.artdeell.mojo.modding.modpacks.models.ModItem;
+import git.artdeell.mojo.tasks.AsyncVersionList;
+import git.artdeell.mojo.utils.DownloadUtils;
+import git.artdeell.mojo.utils.FileUtils;
+import git.artdeell.mojo.utils.M3Dialog;
+import git.artdeell.mojo.utils.profiles.VersionSelectorDialog;
+
+import org.apache.commons.io.IOUtils;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Date;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.Locale;
+import java.util.Set;
 import java.util.TimeZone;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
-/** Search and file lookup against Modrinth and CurseForge for mods, resource packs, shaders and saves. */
-public final class ContentApi {
-    public static final int PLATFORM_MODRINTH = 0;
-    public static final int PLATFORM_CURSEFORGE = 1;
+/** Download hub: game versions, modpacks, mods, resource packs, saves and shader packs. */
+public class DownloadFragment extends Fragment {
+    public static final String TAG = "DownloadFragment";
+    public static final String ARG_MODE = "mode";
 
-    public static final String TYPE_MODPACK = "modpack";
-    public static final String TYPE_MOD = "mod";
-    public static final String TYPE_RESOURCEPACK = "resourcepack";
-    public static final String TYPE_SHADER = "shader";
-    public static final String TYPE_SAVES = "world";
+    public static final int MODE_MODPACK = 5;
+    private static final int MODE_GAME = 0, MODE_MOD = 1, MODE_RESOURCE = 2, MODE_SAVES = 3, MODE_SHADER = 4;
+    private static final int CHIP_RELEASE = 0, CHIP_SNAPSHOT = 1, CHIP_APRIL = 2, CHIP_OLD = 3;
+    private static final Set<String> APRIL_FOOLS = new HashSet<>(Arrays.asList(
+            "15w14a", "1.rv-pre1", "3d shareware v1.34", "20w14infinite", "22w13oneblockatatime",
+            "23w13a_or_b", "24w14potato", "25w14craftmine"));
+    private static final Pattern VERSION_TOKEN = Pattern.compile("\\d+\\.\\d+(?:\\.\\d+)?");
 
-    public static final int PAGE_SIZE = 20;
+    private int mMode = MODE_GAME;
+    private View mPanelGame, mPanelContent;
+    private final int[] mNavIds = {R.id.nav_game, R.id.nav_modpack, R.id.nav_mod, R.id.nav_resource, R.id.nav_saves, R.id.nav_shader};
 
-    private static final int CF_GAME_ID = 432;
-    private static final int CF_CLASS_MOD = 6;
-    private static final int CF_CLASS_MODPACK = 4471;
-    private static final int CF_CLASS_RESOURCEPACK = 12;
-    private static final int CF_CLASS_SHADER = 6552;
-    private static final int CF_CLASS_WORLD = 17;
+    // Game list state
+    private int mChip = CHIP_RELEASE;
+    private TextView[] mChips;
+    private EditText mGameSearch;
+    private TextView mGameStatus;
+    private RecyclerView mGameList;
+    /** Rows that play the entrance after the list content changes, matches the stagger limit of Fluid.itemIn */
+    private static final int ENTRANCE_ROWS = 8;
+    private final List<JVersionList.Version> mGameShown = new ArrayList<>();
+    private GameAdapter mGameAdapter;
+    /** How many of the next bound rows still play the entrance, so rows bound while scrolling do not fade in again */
+    private int mGameAnimLeft;
 
-    /** Sort keys shared by the UI, the strings are in the same order. */
-    public static final String[] SORT_KEYS = {"relevance", "downloads", "follows", "newest", "updated"};
-    private static final int[] CF_SORT = {1, 6, 2, 11, 3};
+    // Content list state
+    private int mPlatform = ContentApi.PLATFORM_MODRINTH;
+    private int mSort = 0;
+    private int mPage = 1;
+    private int mTotalPages = 0;
+    private int mGeneration = 0;
+    private EditText mFilterName, mFilterVersion;
+    private TextView mPageText, mContentStatus, mPlatformValue, mSortValue;
+    private RecyclerView mContentList;
+    private ContentAdapter mContentAdapter;
+    private int mContentAnimLeft;
+    private final List<ContentApi.Item> mItems = new ArrayList<>();
+    private TextView mTitle;
+    private View mImportModpack;
+    private ModpackApi mModpackApi;
+    private volatile String mTypedVersion = "";
+    private ContentVersionPanel mVersionPanel;
+    private OnBackPressedCallback mVersionBackCallback;
 
-    private static ApiHandler sModrinth;
-    private static ApiHandler sCurseforge;
-    private static String sCurseforgeKey;
+    private final ActivityResultLauncher<String> mImportLauncher =
+            registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
+                if (uri == null || getContext() == null) return;
+                Context context = requireContext().getApplicationContext();
+                ContentResolver resolver = context.getContentResolver();
+                MojoApplication.sExecutorService.execute(() -> importLocalModpack(uri, context, resolver));
+            });
 
-    private ContentApi() {}
-
-    public static class Item {
-        public int platform;
-        public String type;
-        public String id;
-        public String title;
-        public String description;
-        public String iconUrl;
-        public String author;
-        public long downloads;
-        public long follows;
-        public String tags;
+    public DownloadFragment() {
+        super(R.layout.fragment_download);
     }
 
-    public static class Page {
-        public List<Item> items = new ArrayList<>();
-        public int total;
-    }
-
-    public static final int RELEASE_STABLE = 0, RELEASE_BETA = 1, RELEASE_ALPHA = 2;
-
-    public static class FileVersion {
-        public String name;
-        public String url;
-        public String fileName;
-        public String hash;
-        public int releaseType = RELEASE_STABLE;
-        public long downloads;
-        /** Publish time in epoch milliseconds, 0 when unknown. */
-        public long published;
-        public List<String> gameVersions = new ArrayList<>();
-        public List<String> loaders = new ArrayList<>();
-        /** Dependensi yang WAJIB (tipe "required"), diisi untuk daftar versi lengkap. */
-        public List<Dependency> dependencies = new ArrayList<>();
-    }
-
-    /** Satu dependensi wajib: Modrinth memberi projectId (dan kadang versionId), CurseForge memberi projectId (modId). */
-    public static class Dependency {
-        public String projectId = "";
-        public String versionId = "";
-    }
-
-    /** Hasil pencarian dependensi: proyeknya + file yang cocok untuk dipasang. */
-    public static class ResolvedDependency {
-        public Item item;
-        public FileVersion file;
-    }
-
-    public static class Links {
-        public String page, source, issues, wiki, discord;
-    }
-
-    public static boolean hasCurseforgeKey(String key) {
-        return key != null && !key.isEmpty() && !key.equals("DUMMY");
-    }
-
-    private static synchronized ApiHandler modrinth() {
-        if (sModrinth == null) sModrinth = new ApiHandler("https://api.modrinth.com/v2");
-        return sModrinth;
-    }
-
-    private static synchronized ApiHandler curseforge(String key) {
-        if (sCurseforge == null || !key.equals(sCurseforgeKey)) {
-            sCurseforge = new ApiHandler("https://api.curseforge.com/v1", key);
-            sCurseforgeKey = key;
-        }
-        return sCurseforge;
-    }
-
-    private static String str(JsonObject object, String key) {
-        JsonElement element = object.get(key);
-        if (element == null || element.isJsonNull()) return "";
-        return element.getAsString();
-    }
-
-    private static long num(JsonObject object, String key) {
-        JsonElement element = object.get(key);
-        if (element == null || element.isJsonNull()) return 0;
-        return element.getAsLong();
-    }
-
-    private static String capitalize(String value) {
-        if (value.isEmpty()) return value;
-        return value.substring(0, 1).toUpperCase(Locale.ROOT) + value.substring(1).replace('-', ' ');
-    }
-
-    public static String compact(long value) {
-        if (value >= 1_000_000_000L) return (value / 1_000_000_000L) + "B";
-        if (value >= 1_000_000L) return (value / 1_000_000L) + "M";
-        if (value >= 1_000L) return (value / 1_000L) + "K";
-        return String.valueOf(value);
-    }
-
-    /** @return the page, or null on a network or parse failure */
-    public static Page search(String curseforgeKey, int platform, String type, String query,
-                              String gameVersion, int sort, int page) {
-        try {
-            if (platform == PLATFORM_CURSEFORGE) {
-                return searchCurseforge(curseforgeKey, type, query, gameVersion, sort, page);
-            }
-            return searchModrinth(type, query, gameVersion, sort, page);
-        } catch (RuntimeException e) {
-            return null;
-        }
-    }
-
-    private static Page searchModrinth(String type, String query, String gameVersion, int sort, int page) {
-        StringBuilder facets = new StringBuilder("[[\"project_type:").append(type).append("\"]");
-        if (gameVersion != null && !gameVersion.isEmpty()) {
-            facets.append(",[\"versions:").append(gameVersion).append("\"]");
-        }
-        facets.append("]");
-        HashMap<String, Object> params = new HashMap<>();
-        params.put("facets", facets.toString());
-        params.put("query", query == null ? "" : query);
-        params.put("limit", PAGE_SIZE);
-        params.put("index", SORT_KEYS[Math.max(0, Math.min(sort, SORT_KEYS.length - 1))]);
-        params.put("offset", Math.max(0, page - 1) * PAGE_SIZE);
-        JsonObject response = modrinth().get("search", params, JsonObject.class);
-        if (response == null) return null;
-        JsonArray hits = response.getAsJsonArray("hits");
-        if (hits == null) return null;
-        Page result = new Page();
-        result.total = (int) num(response, "total_hits");
-        for (JsonElement element : hits) {
-            JsonObject hit = element.getAsJsonObject();
-            Item item = new Item();
-            item.platform = PLATFORM_MODRINTH;
-            item.type = type;
-            item.id = str(hit, "project_id");
-            item.title = str(hit, "title");
-            item.description = str(hit, "description");
-            item.iconUrl = str(hit, "icon_url");
-            item.author = str(hit, "author");
-            item.downloads = num(hit, "downloads");
-            item.follows = num(hit, "follows");
-            StringBuilder tags = new StringBuilder();
-            JsonArray categories = hit.getAsJsonArray("display_categories");
-            if (categories == null) categories = hit.getAsJsonArray("categories");
-            if (categories != null) {
-                for (JsonElement category : categories) {
-                    if (tags.length() > 0) tags.append("   ");
-                    tags.append(capitalize(category.getAsString()));
-                }
-            }
-            item.tags = tags.toString();
-            result.items.add(item);
-        }
-        return result;
-    }
-
-    private static int curseforgeClass(String type) {
-        switch (type) {
-            case TYPE_MODPACK:
-                return CF_CLASS_MODPACK;
-            case TYPE_RESOURCEPACK:
-                return CF_CLASS_RESOURCEPACK;
-            case TYPE_SHADER:
-                return CF_CLASS_SHADER;
-            case TYPE_SAVES:
-                return CF_CLASS_WORLD;
+    private static String type(int mode) {
+        switch (mode) {
+            case MODE_MODPACK:
+                return ContentApi.TYPE_MODPACK;
+            case MODE_RESOURCE:
+                return ContentApi.TYPE_RESOURCEPACK;
+            case MODE_SHADER:
+                return ContentApi.TYPE_SHADER;
+            case MODE_SAVES:
+                return ContentApi.TYPE_SAVES;
             default:
-                return CF_CLASS_MOD;
+                return ContentApi.TYPE_MOD;
         }
     }
 
-    private static Page searchCurseforge(String key, String type, String query, String gameVersion,
-                                         int sort, int page) {
-        HashMap<String, Object> params = new HashMap<>();
-        params.put("gameId", CF_GAME_ID);
-        params.put("classId", curseforgeClass(type));
-        params.put("searchFilter", query == null ? "" : query);
-        params.put("sortField", CF_SORT[Math.max(0, Math.min(sort, CF_SORT.length - 1))]);
-        params.put("sortOrder", "desc");
-        params.put("pageSize", PAGE_SIZE);
-        params.put("index", Math.max(0, page - 1) * PAGE_SIZE);
-        if (gameVersion != null && !gameVersion.isEmpty()) params.put("gameVersion", gameVersion);
-        JsonObject response = curseforge(key).get("mods/search", params, JsonObject.class);
-        if (response == null) return null;
-        JsonArray data = response.getAsJsonArray("data");
-        if (data == null) return null;
-        Page result = new Page();
-        JsonObject pagination = response.getAsJsonObject("pagination");
-        result.total = pagination == null ? data.size() : (int) Math.min(num(pagination, "totalCount"), 10000L);
-        for (JsonElement element : data) {
-            JsonObject mod = element.getAsJsonObject();
-            Item item = new Item();
-            item.platform = PLATFORM_CURSEFORGE;
-            item.type = type;
-            item.id = str(mod, "id");
-            item.title = str(mod, "name");
-            item.description = str(mod, "summary");
-            JsonElement logo = mod.get("logo");
-            item.iconUrl = (logo != null && logo.isJsonObject()) ? str(logo.getAsJsonObject(), "thumbnailUrl") : "";
-            JsonArray authors = mod.getAsJsonArray("authors");
-            item.author = (authors != null && authors.size() > 0) ? str(authors.get(0).getAsJsonObject(), "name") : "";
-            item.downloads = num(mod, "downloadCount");
-            item.follows = num(mod, "thumbsUpCount");
-            StringBuilder tags = new StringBuilder();
-            JsonArray categories = mod.getAsJsonArray("categories");
-            if (categories != null) {
-                int count = 0;
-                for (JsonElement category : categories) {
-                    if (count++ >= 4) break;
-                    if (tags.length() > 0) tags.append("   ");
-                    tags.append(str(category.getAsJsonObject(), "name"));
-                }
+    @Override
+    public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
+        mTitle = view.findViewById(R.id.header_title);
+        view.findViewById(R.id.header_back).setOnClickListener(v -> {
+            if (mVersionPanel != null && mVersionPanel.isOpen()) mVersionPanel.hide();
+            else requireActivity().onBackPressed();
+        });
+        view.findViewById(R.id.header_home).setOnClickListener(v -> Tools.backToMainMenu(requireActivity()));
+        mPanelGame = view.findViewById(R.id.panel_game);
+        mPanelContent = view.findViewById(R.id.panel_content);
+
+        view.findViewById(R.id.nav_game).setOnClickListener(v -> setMode(MODE_GAME));
+        view.findViewById(R.id.nav_modpack).setOnClickListener(v -> setMode(MODE_MODPACK));
+        view.findViewById(R.id.nav_mod).setOnClickListener(v -> setMode(MODE_MOD));
+        view.findViewById(R.id.nav_resource).setOnClickListener(v -> setMode(MODE_RESOURCE));
+        view.findViewById(R.id.nav_saves).setOnClickListener(v -> setMode(MODE_SAVES));
+        view.findViewById(R.id.nav_shader).setOnClickListener(v -> setMode(MODE_SHADER));
+
+        setupGamePanel(view);
+        setupContentPanel(view);
+        setupVersionPanel(view);
+        Fluid.pressAll(view);
+        ViewGroup root = (ViewGroup) view;
+        ViewGroup body = (ViewGroup) root.getChildAt(1);
+        Fluid.stagger(root.getChildAt(0), body.getChildAt(0), body.getChildAt(1));
+
+        int startMode = getArguments() == null ? MODE_GAME : getArguments().getInt(ARG_MODE, MODE_GAME);
+        setMode(startMode);
+    }
+
+    private void setMode(int mode) {
+        if (mVersionPanel != null) mVersionPanel.hide();
+        mMode = mode;
+        boolean game = mode == MODE_GAME;
+        mPanelGame.setVisibility(game ? View.VISIBLE : View.GONE);
+        mPanelContent.setVisibility(game ? View.GONE : View.VISIBLE);
+        Fluid.enter(game ? mPanelGame : mPanelContent, 0);
+        int titleRes;
+        int selectedNav;
+        switch (mode) {
+            case MODE_MODPACK:
+                titleRes = R.string.m3_title_modpack;
+                selectedNav = R.id.nav_modpack;
+                break;
+            case MODE_MOD:
+                titleRes = R.string.m3_title_mod;
+                selectedNav = R.id.nav_mod;
+                break;
+            case MODE_RESOURCE:
+                titleRes = R.string.m3_title_resource;
+                selectedNav = R.id.nav_resource;
+                break;
+            case MODE_SAVES:
+                titleRes = R.string.m3_title_saves;
+                selectedNav = R.id.nav_saves;
+                break;
+            case MODE_SHADER:
+                titleRes = R.string.m3_title_shader;
+                selectedNav = R.id.nav_shader;
+                break;
+            default:
+                titleRes = R.string.m3_title_game;
+                selectedNav = R.id.nav_game;
+                break;
+        }
+        mTitle.setText(titleRes);
+        mImportModpack.setVisibility(mode == MODE_MODPACK ? View.VISIBLE : View.GONE);
+        updateNav(selectedNav);
+        if (game) {
+            loadGameVersions(false);
+        } else {
+            if (mode == MODE_SAVES && mPlatform == ContentApi.PLATFORM_MODRINTH
+                    && ContentApi.hasCurseforgeKey(getString(R.string.curseforge_api_key))) {
+                mPlatform = ContentApi.PLATFORM_CURSEFORGE;
             }
-            item.tags = tags.toString();
-            result.items.add(item);
-        }
-        return result;
-    }
-
-    private static JsonObject obj(JsonObject object, String key) {
-        JsonElement element = object.get(key);
-        return (element != null && element.isJsonObject()) ? element.getAsJsonObject() : null;
-    }
-
-    private static String link(JsonObject object, String key) {
-        String value = str(object, key);
-        return value.isEmpty() ? null : value;
-    }
-
-    private static List<String> strings(JsonObject object, String key) {
-        List<String> result = new ArrayList<>();
-        JsonElement element = object.get(key);
-        if (element == null || !element.isJsonArray()) return result;
-        for (JsonElement entry : element.getAsJsonArray()) {
-            if (!entry.isJsonNull()) result.add(entry.getAsString());
-        }
-        return result;
-    }
-
-    private static long parseTime(String iso) {
-        if (iso == null || iso.length() < 19) return 0;
-        try {
-            SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
-            format.setTimeZone(TimeZone.getTimeZone("UTC"));
-            Date date = format.parse(iso.substring(0, 19));
-            return date == null ? 0 : date.getTime();
-        } catch (ParseException e) {
-            return 0;
+            updatePlatformAndSort();
+            mPage = 1;
+            searchContent();
         }
     }
 
-    /** @return the project links, never null; fields stay null when the platform has none */
-    public static Links links(String curseforgeKey, Item item) {
-        Links links = new Links();
-        try {
-            if (item.platform == PLATFORM_CURSEFORGE) {
-                JsonObject response = curseforge(curseforgeKey).get("mods/" + item.id, JsonObject.class);
-                JsonObject data = response == null ? null : obj(response, "data");
-                JsonObject found = data == null ? null : obj(data, "links");
-                if (found != null) {
-                    links.page = link(found, "websiteUrl");
-                    links.source = link(found, "sourceUrl");
-                    links.issues = link(found, "issuesUrl");
-                    links.wiki = link(found, "wikiUrl");
+    private void updateNav(int selectedId) {
+        View root = getView();
+        if (root == null) return;
+        Context context = requireContext();
+        for (int id : mNavIds) {
+            View item = root.findViewById(id);
+            boolean selected = id == selectedId;
+            View pill = item.findViewById(getPillId(id));
+            pill.setBackgroundResource(selected ? R.drawable.m3_nav_on : R.drawable.m3_nav_off);
+            if (selected) Fluid.pop(pill);
+            ImageView icon = item.findViewById(getIconId(id));
+            icon.setColorFilter(ContextCompat.getColor(context, selected ? R.color.m3_text : R.color.m3_text_dim));
+        }
+    }
+
+    private int getPillId(int navId) {
+        if (navId == R.id.nav_game) return R.id.nav_game_pill;
+        if (navId == R.id.nav_modpack) return R.id.nav_modpack_pill;
+        if (navId == R.id.nav_mod) return R.id.nav_mod_pill;
+        if (navId == R.id.nav_resource) return R.id.nav_resource_pill;
+        if (navId == R.id.nav_saves) return R.id.nav_saves_pill;
+        return R.id.nav_shader_pill;
+    }
+
+    private int getIconId(int navId) {
+        if (navId == R.id.nav_game) return R.id.nav_game_icon;
+        if (navId == R.id.nav_modpack) return R.id.nav_modpack_icon;
+        if (navId == R.id.nav_mod) return R.id.nav_mod_icon;
+        if (navId == R.id.nav_resource) return R.id.nav_resource_icon;
+        if (navId == R.id.nav_saves) return R.id.nav_saves_icon;
+        return R.id.nav_shader_icon;
+    }
+
+    // ---------------------------------------------------------------- Game versions
+
+    private void setupGamePanel(View view) {
+        mChips = new TextView[]{
+                view.findViewById(R.id.chip_release), view.findViewById(R.id.chip_snapshot),
+                view.findViewById(R.id.chip_april), view.findViewById(R.id.chip_old)};
+        for (int i = 0; i < mChips.length; i++) {
+            final int chip = i;
+            mChips[i].setOnClickListener(v -> {
+                mChip = chip;
+                updateChips();
+                Fluid.pop(mChips[chip]);
+                applyGameFilter();
+            });
+        }
+        mGameSearch = view.findViewById(R.id.dl_game_search);
+        mGameStatus = view.findViewById(R.id.dl_game_status);
+        mGameList = view.findViewById(R.id.dl_game_list);
+        mGameAdapter = new GameAdapter();
+        mGameList.setLayoutManager(new LinearLayoutManager(requireContext()));
+        mGameList.setAdapter(mGameAdapter);
+        mGameSearch.setOnEditorActionListener((v, actionId, event) -> {
+            applyGameFilter();
+            return false;
+        });
+        mGameSearch.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                applyGameFilter();
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {}
+        });
+        view.findViewById(R.id.dl_game_refresh).setOnClickListener(v -> loadGameVersions(true));
+        updateChips();
+    }
+
+    private void updateChips() {
+        Context context = requireContext();
+        for (int i = 0; i < mChips.length; i++) {
+            boolean selected = i == mChip;
+            mChips[i].setBackgroundResource(selected ? R.drawable.m3_chip_on : R.drawable.m3_chip_off);
+            if (selected) {
+                Drawable check = ContextCompat.getDrawable(context, R.drawable.ic_m3_check);
+                if (check != null) {
+                    check = DrawableCompat.wrap(check.mutate());
+                    DrawableCompat.setTint(check, ContextCompat.getColor(context, R.color.m3_text));
+                    mChips[i].setCompoundDrawablesWithIntrinsicBounds(check, null, null, null);
+                    mChips[i].setCompoundDrawablePadding(M3Dialog.dp(context, 4));
                 }
             } else {
-                JsonObject project = modrinth().get("project/" + item.id, JsonObject.class);
-                if (project != null) {
-                    String slug = str(project, "slug");
-                    String kind = str(project, "project_type");
-                    if (kind.isEmpty()) kind = item.type;
-                    if (!slug.isEmpty()) links.page = "https://modrinth.com/" + kind + "/" + slug;
-                    links.source = link(project, "source_url");
-                    links.issues = link(project, "issues_url");
-                    links.wiki = link(project, "wiki_url");
-                    links.discord = link(project, "discord_url");
+                mChips[i].setCompoundDrawables(null, null, null, null);
+            }
+        }
+    }
+
+    private void loadGameVersions(boolean force) {
+        Object table = ExtraCore.getValue(ExtraConstants.RELEASE_TABLE);
+        if (!force && table instanceof JVersionList && ((JVersionList) table).versions != null) {
+            applyGameFilter();
+            return;
+        }
+        mGameStatus.setText(R.string.m3_loading);
+        mGameStatus.setVisibility(View.VISIBLE);
+        new AsyncVersionList().getVersionList(versions -> {
+            if (versions != null) ExtraCore.setValue(ExtraConstants.RELEASE_TABLE, versions);
+            Tools.runOnUiThread(() -> {
+                if (!isAdded() || getView() == null) return;
+                if (versions == null) {
+                    mGameStatus.setText(R.string.m3_load_failed);
+                } else {
+                    applyGameFilter();
                 }
-            }
-        } catch (RuntimeException ignored) {
-            // The links are optional extras for the detail card
-        }
-        return links;
+            });
+        });
     }
 
-    /**
-     * Lists every published file of a project with its metadata, without any version or loader filter.
-     * @return the files, or null on a network failure
-     */
-    public static List<FileVersion> allVersions(String curseforgeKey, Item item) {
-        try {
-            if (item.platform == PLATFORM_CURSEFORGE) return allCurseforgeFiles(curseforgeKey, item);
-            return allModrinthFiles(item);
-        } catch (RuntimeException e) {
-            return null;
-        }
+    private static boolean isAprilFools(JVersionList.Version version) {
+        String id = version.id == null ? "" : version.id.toLowerCase(Locale.ROOT);
+        return APRIL_FOOLS.contains(id) || id.contains("infinite") || id.contains("potato") || id.contains("craftmine");
     }
 
-    /** @return null kalau versi tidak punya file */
-    private static FileVersion parseModrinthVersion(JsonObject version) {
-        JsonArray files = version.getAsJsonArray("files");
-        if (files == null || files.size() == 0) return null;
-        JsonObject file = files.get(0).getAsJsonObject();
-        for (JsonElement candidate : files) {
-            JsonObject candidateObject = candidate.getAsJsonObject();
-            JsonElement primary = candidateObject.get("primary");
-            if (primary != null && !primary.isJsonNull() && primary.getAsBoolean()) {
-                file = candidateObject;
-                break;
-            }
-        }
-        FileVersion fileVersion = new FileVersion();
-        fileVersion.url = str(file, "url");
-        if (fileVersion.url.isEmpty()) return null;
-        fileVersion.fileName = str(file, "filename");
-        JsonObject hashes = obj(file, "hashes");
-        if (hashes != null) fileVersion.hash = link(hashes, "sha1");
-        String name = str(version, "name");
-        if (name.isEmpty()) name = str(version, "version_number");
-        fileVersion.name = name;
-        String type = str(version, "version_type");
-        fileVersion.releaseType = type.equals("alpha") ? RELEASE_ALPHA
-                : type.equals("beta") ? RELEASE_BETA : RELEASE_STABLE;
-        fileVersion.downloads = num(version, "downloads");
-        fileVersion.published = parseTime(str(version, "date_published"));
-        fileVersion.gameVersions = strings(version, "game_versions");
-        fileVersion.loaders = strings(version, "loaders");
-        JsonArray deps = version.getAsJsonArray("dependencies");
-        if (deps != null) {
-            for (JsonElement element : deps) {
-                if (!element.isJsonObject()) continue;
-                JsonObject d = element.getAsJsonObject();
-                if (!str(d, "dependency_type").equals("required")) continue;
-                Dependency dep = new Dependency();
-                dep.projectId = str(d, "project_id");
-                dep.versionId = str(d, "version_id");
-                if (!dep.projectId.isEmpty() || !dep.versionId.isEmpty()) fileVersion.dependencies.add(dep);
-            }
-        }
-        return fileVersion;
-    }
-
-    private static List<FileVersion> allModrinthFiles(Item item) {
-        JsonArray response = modrinth().get("project/" + item.id + "/version", JsonArray.class);
-        if (response == null) return null;
-        List<FileVersion> result = new ArrayList<>();
-        for (JsonElement element : response) {
-            FileVersion fileVersion = parseModrinthVersion(element.getAsJsonObject());
-            if (fileVersion != null) result.add(fileVersion);
-        }
-        return result;
-    }
-
-    private static boolean isCurseforgeLoader(String name) {
-        switch (name.toLowerCase(Locale.ROOT)) {
-            case "forge":
-            case "fabric":
-            case "quilt":
-            case "neoforge":
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    /** @return null kalau file tidak punya URL unduhan */
-    private static FileVersion parseCurseforgeFile(JsonObject file) {
-        FileVersion fileVersion = new FileVersion();
-        fileVersion.fileName = str(file, "fileName");
-        String url = str(file, "downloadUrl");
-        long fileId = num(file, "id");
-        if (url.isEmpty() && fileId > 0 && !fileVersion.fileName.isEmpty()) {
-            url = "https://edge.forgecdn.net/files/" + (fileId / 1000) + "/" + (fileId % 1000) + "/" + fileVersion.fileName;
-        }
-        if (url.isEmpty()) return null;
-        fileVersion.url = url;
-        String name = str(file, "displayName");
-        fileVersion.name = name.isEmpty() ? fileVersion.fileName : name;
-        long releaseType = num(file, "releaseType");
-        fileVersion.releaseType = releaseType == 3 ? RELEASE_ALPHA
-                : releaseType == 2 ? RELEASE_BETA : RELEASE_STABLE;
-        fileVersion.downloads = num(file, "downloadCount");
-        fileVersion.published = parseTime(str(file, "fileDate"));
-        for (String entry : strings(file, "gameVersions")) {
-            if (entry.isEmpty()) continue;
-            if (Character.isDigit(entry.charAt(0))) fileVersion.gameVersions.add(entry);
-            else if (isCurseforgeLoader(entry)) fileVersion.loaders.add(entry.toLowerCase(Locale.ROOT));
-        }
-        JsonArray hashes = file.getAsJsonArray("hashes");
-        if (hashes != null) {
-            for (JsonElement hash : hashes) {
-                JsonObject hashObject = hash.getAsJsonObject();
-                if (num(hashObject, "algo") == 1) {
-                    fileVersion.hash = link(hashObject, "value");
-                    break;
-                }
-            }
-        }
-        JsonArray deps = file.getAsJsonArray("dependencies");
-        if (deps != null) {
-            for (JsonElement element : deps) {
-                if (!element.isJsonObject()) continue;
-                JsonObject d = element.getAsJsonObject();
-                if (num(d, "relationType") != 3) continue; // 3 = RequiredDependency
-                long modId = num(d, "modId");
-                if (modId <= 0) continue;
-                Dependency dep = new Dependency();
-                dep.projectId = String.valueOf(modId);
-                fileVersion.dependencies.add(dep);
-            }
-        }
-        return fileVersion;
-    }
-
-    private static List<FileVersion> allCurseforgeFiles(String key, Item item) {
-        List<FileVersion> result = new ArrayList<>();
-        int index = 0;
-        for (int page = 0; page < 20; page++) {
-            HashMap<String, Object> params = new HashMap<>();
-            params.put("pageSize", 50);
-            params.put("index", index);
-            JsonObject response = curseforge(key).get("mods/" + item.id + "/files", params, JsonObject.class);
-            if (response == null) return page == 0 ? null : result;
-            JsonArray data = response.getAsJsonArray("data");
-            if (data == null || data.size() == 0) break;
-            for (JsonElement element : data) {
-                FileVersion fileVersion = parseCurseforgeFile(element.getAsJsonObject());
-                if (fileVersion != null) result.add(fileVersion);
-            }
-            index += data.size();
-            JsonObject pagination = obj(response, "pagination");
-            long total = pagination == null ? 0 : num(pagination, "totalCount");
-            if (index >= total) break;
-        }
-        return result;
-    }
-
-    /**
-     * Lists downloadable files for a project.
-     * @param loader a mod loader name (fabric, forge, quilt, neoforge) or null for no loader filter
-     * @return the files, or null on a network failure
-     */
-    public static List<FileVersion> versions(String curseforgeKey, Item item, String gameVersion, String loader) {
-        try {
-            if (item.platform == PLATFORM_CURSEFORGE) {
-                return curseforgeFiles(curseforgeKey, item, gameVersion, loader);
-            }
-            return modrinthFiles(item, gameVersion, loader);
-        } catch (RuntimeException e) {
-            return null;
-        }
-    }
-
-    private static List<FileVersion> modrinthFiles(Item item, String gameVersion, String loader) {
-        HashMap<String, Object> params = new HashMap<>();
-        if (gameVersion != null && !gameVersion.isEmpty()) params.put("game_versions", "[\"" + gameVersion + "\"]");
-        if (loader != null && TYPE_MOD.equals(item.type)) params.put("loaders", "[\"" + loader + "\"]");
-        JsonArray response = params.isEmpty()
-                ? modrinth().get("project/" + item.id + "/version", JsonArray.class)
-                : modrinth().get("project/" + item.id + "/version", params, JsonArray.class);
-        if (response == null) return null;
-        List<FileVersion> result = new ArrayList<>();
-        for (JsonElement element : response) {
-            JsonObject version = element.getAsJsonObject();
-            JsonArray files = version.getAsJsonArray("files");
-            if (files == null || files.size() == 0) continue;
-            JsonObject file = files.get(0).getAsJsonObject();
-            for (JsonElement candidate : files) {
-                JsonObject candidateObject = candidate.getAsJsonObject();
-                JsonElement primary = candidateObject.get("primary");
-                if (primary != null && !primary.isJsonNull() && primary.getAsBoolean()) {
-                    file = candidateObject;
-                    break;
-                }
-            }
-            FileVersion fileVersion = new FileVersion();
-            fileVersion.url = str(file, "url");
-            fileVersion.fileName = str(file, "filename");
-            StringBuilder name = new StringBuilder(str(version, "name"));
-            JsonArray gameVersions = version.getAsJsonArray("game_versions");
-            if (gameVersions != null && gameVersions.size() > 0) {
-                name.append("  (").append(gameVersions.get(0).getAsString());
-                if (gameVersions.size() > 1) name.append("+");
-                name.append(")");
-            }
-            fileVersion.name = name.toString();
-            if (!fileVersion.url.isEmpty()) result.add(fileVersion);
-        }
-        return result;
-    }
-
-    private static int curseforgeLoader(String loader) {
-        if (loader == null) return 0;
-        switch (loader) {
-            case "forge":
-                return 1;
-            case "fabric":
-                return 4;
-            case "quilt":
-                return 5;
-            case "neoforge":
-                return 6;
-            default:
-                return 0;
-        }
-    }
-
-    private static List<FileVersion> curseforgeFiles(String key, Item item, String gameVersion, String loader) {
-        HashMap<String, Object> params = new HashMap<>();
-        params.put("pageSize", 50);
-        if (gameVersion != null && !gameVersion.isEmpty()) params.put("gameVersion", gameVersion);
-        int loaderType = TYPE_MOD.equals(item.type) ? curseforgeLoader(loader) : 0;
-        if (loaderType != 0) params.put("modLoaderType", loaderType);
-        JsonObject response = curseforge(key).get("mods/" + item.id + "/files", params, JsonObject.class);
-        if (response == null) return null;
-        JsonArray data = response.getAsJsonArray("data");
-        if (data == null) return null;
-        List<FileVersion> result = new ArrayList<>();
-        for (JsonElement element : data) {
-            JsonObject file = element.getAsJsonObject();
-            FileVersion fileVersion = new FileVersion();
-            fileVersion.fileName = str(file, "fileName");
-            String url = str(file, "downloadUrl");
-            long fileId = num(file, "id");
-            if (url.isEmpty() && fileId > 0 && !fileVersion.fileName.isEmpty()) {
-                url = "https://edge.forgecdn.net/files/" + (fileId / 1000) + "/" + (fileId % 1000) + "/" + fileVersion.fileName;
-            }
-            StringBuilder name = new StringBuilder(str(file, "displayName"));
-            JsonArray gameVersions = file.getAsJsonArray("gameVersions");
-            if (gameVersions != null) {
-                for (JsonElement gv : gameVersions) {
-                    String text = gv.getAsString();
-                    if (!text.isEmpty() && Character.isDigit(text.charAt(0))) {
-                        name.append("  (").append(text).append(")");
+    private void applyGameFilter() {
+        if (!isAdded() || getView() == null) return;
+        mGameShown.clear();
+        Object table = ExtraCore.getValue(ExtraConstants.RELEASE_TABLE);
+        if (table instanceof JVersionList && ((JVersionList) table).versions != null) {
+            String query = mGameSearch.getText().toString().trim().toLowerCase(Locale.ROOT);
+            for (JVersionList.Version version : ((JVersionList) table).versions) {
+                if (version.id == null) continue;
+                String type = version.type == null ? "" : version.type;
+                boolean april = isAprilFools(version);
+                boolean match;
+                switch (mChip) {
+                    case CHIP_RELEASE:
+                        match = type.equals("release");
                         break;
+                    case CHIP_SNAPSHOT:
+                        match = type.equals("snapshot") && !april;
+                        break;
+                    case CHIP_APRIL:
+                        match = april;
+                        break;
+                    default:
+                        match = type.startsWith("old");
+                        break;
+                }
+                if (match && (query.isEmpty() || version.id.toLowerCase(Locale.ROOT).contains(query))) {
+                    mGameShown.add(version);
+                }
+            }
+        }
+        mGameAnimLeft = ENTRANCE_ROWS;
+        mGameAdapter.notifyDataSetChanged();
+        mGameStatus.setText(R.string.m3_no_results);
+        mGameStatus.setVisibility(mGameShown.isEmpty() ? View.VISIBLE : View.GONE);
+    }
+
+    private static String formatDate(String isoTime) {
+        if (isoTime == null || isoTime.length() < 19) return isoTime == null ? "" : isoTime;
+        try {
+            SimpleDateFormat in = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
+            in.setTimeZone(TimeZone.getTimeZone("UTC"));
+            Date date = in.parse(isoTime.substring(0, 19));
+            if (date == null) return isoTime;
+            return new SimpleDateFormat("MMM d, yyyy, h:mm:ss a", Locale.getDefault()).format(date);
+        } catch (java.text.ParseException e) {
+            return isoTime;
+        }
+    }
+
+    private void installGameVersion(JVersionList.Version version) {
+        Context context = requireContext();
+        M3Dialog.confirm(context, version.id, context.getString(R.string.m3_install_version_message),
+                context.getString(R.string.m3_install), () -> {
+                    try {
+                        Instance instance = Instances.createInstance(created -> {
+                            created.sharedData = false;
+                            created.versionId = version.id;
+                        }, null);
+                        Instances.setSelectedInstance(instance);
+                        Toast.makeText(context, R.string.m3_version_added, Toast.LENGTH_LONG).show();
+                        Tools.backToMainMenu(requireActivity());
+                    } catch (IOException e) {
+                        Tools.showError(context, e);
+                    }
+                });
+    }
+
+    private void openGameInstall(JVersionList.Version version) {
+        Bundle args = new Bundle(1);
+        args.putString(GameInstallFragment.ARG_VERSION, version.id);
+        Tools.swapFragment(requireActivity(), GameInstallFragment.class, GameInstallFragment.TAG, args);
+    }
+
+    private class GameAdapter extends RecyclerView.Adapter<GameAdapter.Holder> {
+        @NonNull
+        @Override
+        public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            return new Holder(LayoutInflater.from(parent.getContext()).inflate(R.layout.item_dl_version, parent, false));
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull Holder holder, int position) {
+            JVersionList.Version version = mGameShown.get(position);
+            holder.id.setText(version.id);
+            String type = version.type == null ? "" : version.type;
+            String label;
+            if (isAprilFools(version)) label = getString(R.string.m3_chip_april);
+            else if (type.equals("release")) label = getString(R.string.m3_type_release);
+            else if (type.equals("snapshot")) label = getString(R.string.m3_type_snapshot);
+            else label = getString(R.string.m3_chip_old);
+            holder.type.setText(label);
+            holder.date.setText(formatDate(version.releaseTime));
+            holder.itemView.setOnClickListener(v -> openGameInstall(version));
+            Fluid.pressAll(holder.itemView);
+            if (mGameAnimLeft > 0) {
+                mGameAnimLeft--;
+                Fluid.itemIn(holder.itemView, position);
+            } else {
+                Fluid.settle(holder.itemView);
+            }
+            holder.link.setOnClickListener(v -> Tools.openURL(requireActivity(),
+                    "https://minecraft.wiki/w/Java_Edition_" + version.id.replace(' ', '_')));
+        }
+
+        @Override
+        public int getItemCount() {
+            return mGameShown.size();
+        }
+
+        class Holder extends RecyclerView.ViewHolder {
+            final TextView id, type, date;
+            final View link;
+
+            Holder(@NonNull View itemView) {
+                super(itemView);
+                id = itemView.findViewById(R.id.dlv_id);
+                type = itemView.findViewById(R.id.dlv_type);
+                date = itemView.findViewById(R.id.dlv_date);
+                link = itemView.findViewById(R.id.dlv_link);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- Mods, packs, saves
+
+    private void setupContentPanel(View view) {
+        mFilterName = view.findViewById(R.id.dl_filter_name);
+        mFilterVersion = view.findViewById(R.id.dl_filter_version);
+        mPageText = view.findViewById(R.id.dl_page_text);
+        mContentStatus = view.findViewById(R.id.dl_content_status);
+        mPlatformValue = view.findViewById(R.id.dl_platform_value);
+        mImportModpack = view.findViewById(R.id.dl_import_modpack);
+        mImportModpack.setOnClickListener(v -> {
+            if (ProgressLayout.ensureNoOngoingTasks(requireContext())) mImportLauncher.launch("*/*");
+        });
+        mSortValue = view.findViewById(R.id.dl_sort_value);
+        mContentList = view.findViewById(R.id.dl_content_list);
+        mContentAdapter = new ContentAdapter();
+        mContentList.setLayoutManager(new LinearLayoutManager(requireContext()));
+        mContentList.setAdapter(mContentAdapter);
+
+        TextView.OnEditorActionListener searchAction = (v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE
+                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
+                mPage = 1;
+                searchContent();
+            }
+            return false;
+        };
+        mFilterName.setOnEditorActionListener(searchAction);
+        mFilterVersion.setOnEditorActionListener(searchAction);
+        view.findViewById(R.id.dl_filter_name_btn).setOnClickListener(v -> {
+            mPage = 1;
+            searchContent();
+        });
+        view.findViewById(R.id.dl_filter_version_btn).setOnClickListener(v ->
+                VersionSelectorDialog.open(requireContext(), true, (id, snapshot) -> {
+                    mFilterVersion.setText(id);
+                    mPage = 1;
+                    searchContent();
+                }));
+        view.findViewById(R.id.dl_page_prev).setOnClickListener(v -> {
+            if (mPage > 1) {
+                mPage--;
+                searchContent();
+            }
+        });
+        view.findViewById(R.id.dl_page_next).setOnClickListener(v -> {
+            if (mPage < mTotalPages) {
+                mPage++;
+                searchContent();
+            }
+        });
+        view.findViewById(R.id.dl_platform_card).setOnClickListener(v -> {
+            Context context = requireContext();
+            CharSequence[] items = {context.getString(R.string.m3_platform_modrinth), context.getString(R.string.m3_platform_curseforge)};
+            M3Dialog.choose(context, context.getString(R.string.m3_target_platform), items, mPlatform, index -> {
+                mPlatform = index;
+                updatePlatformAndSort();
+                mPage = 1;
+                searchContent();
+            });
+        });
+        view.findViewById(R.id.dl_sort_card).setOnClickListener(v -> {
+            Context context = requireContext();
+            CharSequence[] items = sortLabels(context);
+            M3Dialog.choose(context, context.getString(R.string.m3_sort_by), items, mSort, index -> {
+                mSort = index;
+                updatePlatformAndSort();
+                mPage = 1;
+                searchContent();
+            });
+        });
+        updatePlatformAndSort();
+    }
+
+    private CharSequence[] sortLabels(Context context) {
+        return new CharSequence[]{
+                context.getString(R.string.m3_sort_relevance), context.getString(R.string.m3_sort_downloads),
+                context.getString(R.string.m3_sort_follows), context.getString(R.string.m3_sort_newest),
+                context.getString(R.string.m3_sort_updated)};
+    }
+
+    private void updatePlatformAndSort() {
+        mPlatformValue.setText(mPlatform == ContentApi.PLATFORM_MODRINTH
+                ? R.string.m3_platform_modrinth : R.string.m3_platform_curseforge);
+        mSortValue.setText(sortLabels(requireContext())[mSort]);
+    }
+
+    private void searchContent() {
+        if (!isAdded() || getView() == null) return;
+        String key = getString(R.string.curseforge_api_key);
+        if (mPlatform == ContentApi.PLATFORM_CURSEFORGE && !ContentApi.hasCurseforgeKey(key)) {
+            showContentMessage(getString(R.string.m3_no_cf_key));
+            return;
+        }
+        if (mMode == MODE_SAVES && mPlatform == ContentApi.PLATFORM_MODRINTH) {
+            showContentMessage(getString(R.string.m3_saves_curseforge_only));
+            return;
+        }
+        final int generation = ++mGeneration;
+        final int platform = mPlatform;
+        final String type = type(mMode);
+        final String query = mFilterName.getText().toString().trim();
+        final String version = mFilterVersion.getText().toString().trim();
+        final int sort = mSort;
+        final int page = mPage;
+        mItems.clear();
+        mContentAdapter.notifyDataSetChanged();
+        mContentStatus.setText(R.string.m3_loading);
+        mContentStatus.setVisibility(View.VISIBLE);
+        MojoApplication.sExecutorService.execute(() -> {
+            ContentApi.Page result = ContentApi.search(key, platform, type, query, version, sort, page);
+            Tools.runOnUiThread(() -> {
+                if (!isAdded() || getView() == null || generation != mGeneration) return;
+                if (result == null) {
+                    showContentMessage(getString(R.string.m3_load_failed));
+                    return;
+                }
+                mItems.addAll(result.items);
+                mContentAnimLeft = ENTRANCE_ROWS;
+                mContentAdapter.notifyDataSetChanged();
+                mContentList.scrollToPosition(0);
+                mTotalPages = (result.total + ContentApi.PAGE_SIZE - 1) / ContentApi.PAGE_SIZE;
+                mPageText.setText(mTotalPages == 0 ? getString(R.string.m3_page_empty) : mPage + " / " + mTotalPages);
+                mContentStatus.setText(R.string.m3_no_results);
+                mContentStatus.setVisibility(mItems.isEmpty() ? View.VISIBLE : View.GONE);
+            });
+        });
+    }
+
+    private void showContentMessage(String message) {
+        mGeneration++;
+        mItems.clear();
+        mContentAdapter.notifyDataSetChanged();
+        mTotalPages = 0;
+        mPageText.setText(R.string.m3_page_empty);
+        mContentStatus.setText(message);
+        mContentStatus.setVisibility(View.VISIBLE);
+    }
+
+    private static String detectLoader(String versionId) {
+        if (versionId == null) return null;
+        String lower = versionId.toLowerCase(Locale.ROOT);
+        if (lower.contains("neoforge")) return "neoforge";
+        if (lower.contains("fabric")) return "fabric";
+        if (lower.contains("quilt")) return "quilt";
+        if (lower.contains("forge")) return "forge";
+        return null;
+    }
+
+    private static String detectGameVersion(String versionId) {
+        if (versionId == null) return null;
+        Object table = ExtraCore.getValue(ExtraConstants.RELEASE_TABLE);
+        Matcher matcher = VERSION_TOKEN.matcher(versionId);
+        String first = null;
+        while (matcher.find()) {
+            String token = matcher.group();
+            if (first == null) first = token;
+            if (table instanceof JVersionList && ((JVersionList) table).versions != null) {
+                for (JVersionList.Version version : ((JVersionList) table).versions) {
+                    if (token.equals(version.id)) return token;
+                }
+            }
+        }
+        return first;
+    }
+
+    private static String folderFor(String type) {
+        switch (type) {
+            case ContentApi.TYPE_RESOURCEPACK:
+                return "resourcepacks";
+            case ContentApi.TYPE_SHADER:
+                return "shaderpacks";
+            case ContentApi.TYPE_SAVES:
+                return "saves";
+            default:
+                return "mods";
+        }
+    }
+
+    private ModpackApi modpackApi(Context context) {
+        if (mModpackApi == null) mModpackApi = new CommonApi(context.getString(R.string.curseforge_api_key));
+        return mModpackApi;
+    }
+
+    /** {versi game, loader} yang dipilih (ketikan pengguna atau instance terpilih). Jalankan di thread latar. */
+    private String[] currentTarget() {
+        Instance instance = Instances.loadSelectedInstance();
+        String instanceVersion = instance == null ? null : detectGameVersion(instance.versionId);
+        String instanceLoader = instance == null ? null : detectLoader(instance.versionId);
+        String typed = mTypedVersion;
+        if (typed != null && !typed.isEmpty()) {
+            return new String[]{typed, typed.equals(instanceVersion) ? instanceLoader : null};
+        }
+        return new String[]{instanceVersion, instanceLoader};
+    }
+
+    /** Versi game dan loader untuk mencari dependensi, disesuaikan dengan file yang dipilih. */
+    private String[] dependencyTarget(ContentApi.FileVersion file) {
+        String[] wanted = currentTarget();
+        String gameVersion = wanted[0];
+        if (gameVersion == null || gameVersion.isEmpty() || !file.gameVersions.contains(gameVersion)) {
+            gameVersion = file.gameVersions.isEmpty() ? null : file.gameVersions.get(file.gameVersions.size() - 1);
+        }
+        String loader = wanted[1] == null ? null : wanted[1].toLowerCase(Locale.ROOT);
+        if (loader == null || !file.loaders.contains(loader)) {
+            loader = null;
+            for (String candidate : file.loaders) {
+                if (candidate.equals("fabric") || candidate.equals("forge") || candidate.equals("quilt")
+                        || candidate.equals("neoforge")) {
+                    loader = candidate;
+                    break;
+                }
+            }
+        }
+        return new String[]{gameVersion, loader};
+    }
+
+    private static final Pattern MOD_BASE_NAME = Pattern.compile("^(.+?)[-_+]v?\\d");
+
+    private static String modBaseName(String fileName) {
+        Matcher m = MOD_BASE_NAME.matcher(fileName);
+        if (m.find()) return m.group(1).toLowerCase(Locale.ROOT);
+        int dot = fileName.lastIndexOf('.');
+        return (dot > 0 ? fileName.substring(0, dot) : fileName).toLowerCase(Locale.ROOT);
+    }
+
+    /** Sudah ada file yang sama, atau mod yang sama dengan versi lain, di folder mods? */
+    private static boolean alreadyInstalled(File dir, String fileName) {
+        if (new File(dir, fileName).exists()) return true;
+        File[] existing = dir.listFiles();
+        if (existing == null) return false;
+        String base = modBaseName(fileName);
+        for (File f : existing) {
+            String name = f.getName();
+            if (name.endsWith(".jar") && modBaseName(name).equals(base)) return true;
+        }
+        return false;
+    }
+
+    private void setupVersionPanel(View view) {
+        mVersionBackCallback = new OnBackPressedCallback(false) {
+            @Override
+            public void handleOnBackPressed() {
+                if (mVersionPanel != null) mVersionPanel.hide();
+            }
+        };
+        requireActivity().getOnBackPressedDispatcher().addCallback(getViewLifecycleOwner(), mVersionBackCallback);
+        mVersionPanel = new ContentVersionPanel(this, view.findViewById(R.id.panel_versions), new ContentVersionPanel.Host() {
+            @Override
+            public String[] preferredTarget() {
+                return currentTarget();
+            }
+
+            @Override
+            public void onFilePicked(ContentApi.Item item, ContentApi.FileVersion file) {
+                DownloadFragment.this.onFilePicked(item, file);
+            }
+
+            @Override
+            public void openUrl(String url) {
+                Tools.openURL(requireActivity(), url);
+            }
+
+            @Override
+            public void onVisibilityChanged(boolean open) {
+                mVersionBackCallback.setEnabled(open);
+                mPanelContent.setVisibility(open || mMode == MODE_GAME ? View.GONE : View.VISIBLE);
+            }
+        });
+    }
+
+    private void onFilePicked(ContentApi.Item item, ContentApi.FileVersion file) {
+        Context context = requireContext();
+        if (!ProgressLayout.ensureNoOngoingTasks(context)) return;
+        CharSequence message = file.fileName == null || file.fileName.isEmpty()
+                ? file.name : file.name + "\n" + file.fileName;
+        M3Dialog.confirm(context, item.title, message, context.getString(R.string.m3_download), () -> {
+            if (ContentApi.TYPE_MODPACK.equals(item.type)) installModpackFile(item, file);
+            else installContentFile(item, file);
+        });
+    }
+
+    private void installModpackFile(ContentApi.Item item, ContentApi.FileVersion file) {
+        Context context = requireContext();
+        final ModItem modItem = new ModItem(
+                item.platform == ContentApi.PLATFORM_CURSEFORGE ? Constants.SOURCE_CURSEFORGE : Constants.SOURCE_MODRINTH,
+                true, item.id, item.title, item.description, item.iconUrl);
+        String mcVersion = file.gameVersions.isEmpty() ? "" : file.gameVersions.get(0);
+        ModDetail detail = new ModDetail(modItem, new String[]{file.name}, new String[]{mcVersion},
+                new String[]{file.url}, new String[]{file.hash});
+        modpackApi(context).handleModpackInstallation(context.getApplicationContext(), detail, 0);
+    }
+
+    private void installContentFile(ContentApi.Item item, ContentApi.FileVersion file) {
+        Context context = requireContext();
+        MojoApplication.sExecutorService.execute(() -> {
+            Instance instance = Instances.loadSelectedInstance();
+            final File destination = instance == null ? null : new File(instance.getGameDirectory(), folderFor(item.type));
+            Tools.runOnUiThread(() -> {
+                if (!isAdded()) return;
+                if (destination == null) {
+                    Toast.makeText(context, R.string.no_instance, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                downloadFile(item, file, destination);
+            });
+        });
+    }
+
+    private void importLocalModpack(Uri uri, Context context, ContentResolver resolver) {
+        String fileName = Tools.getFileName(context, uri);
+        if (fileName == null) return;
+        File outFile = new File(Tools.DIR_CACHE, fileName + ".cf");
+        ProgressLayout.setProgress(ProgressLayout.INSTALL_MODPACK, R.string.multirt_progress_caching);
+        try (InputStream in = resolver.openInputStream(uri); OutputStream out = new FileOutputStream(outFile)) {
+            if (in == null) return;
+            IOUtils.copy(in, out);
+            out.flush();
+        } catch (IOException e) {
+            Tools.showErrorRemote("Error", e);
+            ProgressLayout.clearProgress(ProgressLayout.INSTALL_MODPACK);
+            return;
+        }
+        try {
+            modpackApi(context).installLocalModpack(fileName, outFile, null);
+        } catch (IOException e) {
+            Tools.showErrorRemote("Error", e);
+        } finally {
+            //noinspection ResultOfMethodCallIgnored
+            outFile.delete();
+            ProgressLayout.clearProgress(ProgressLayout.INSTALL_MODPACK);
+        }
+    }
+
+    private void downloadFile(ContentApi.Item item, ContentApi.FileVersion file, File destinationDir) {
+        Context context = requireContext();
+        if (!ProgressLayout.ensureNoOngoingTasks(context)) return;
+        ProgressLayout.setProgress(ProgressLayout.INSTALL_MODPACK, 0, R.string.m3_downloading, item.title);
+        final String curseforgeKey = context.getString(R.string.curseforge_api_key);
+        MojoApplication.sExecutorService.execute(() -> {
+            try {
+                boolean isWorld = ContentApi.TYPE_SAVES.equals(item.type);
+                downloadOne(item, file, destinationDir, isWorld);
+
+                // mod: pasang juga dependensi wajibnya secara otomatis
+                int installedDeps = 0;
+                List<String> failed = new ArrayList<>();
+                if (ContentApi.TYPE_MOD.equals(item.type) && !file.dependencies.isEmpty()) {
+                    ProgressLayout.setProgress(ProgressLayout.INSTALL_MODPACK, 0, R.string.m3_checking_deps, item.title);
+                    String[] target = dependencyTarget(file);
+                    List<ContentApi.ResolvedDependency> deps;
+                    try {
+                        deps = ContentApi.resolveDependencies(curseforgeKey, item, file, target[0], target[1]);
+                    } catch (RuntimeException e) {
+                        deps = Collections.emptyList();
+                    }
+                    for (ContentApi.ResolvedDependency dep : deps) {
+                        String name = dep.file.fileName == null || dep.file.fileName.isEmpty()
+                                ? dep.item.id + ".jar" : FileUtils.escapeFileName(dep.file.fileName);
+                        if (alreadyInstalled(destinationDir, name)) continue; // sudah terpasang
+                        try {
+                            downloadOne(dep.item, dep.file, destinationDir, false);
+                            installedDeps++;
+                        } catch (IOException e) {
+                            failed.add(dep.item.title);
+                        }
                     }
                 }
-            }
-            fileVersion.name = name.toString();
-            fileVersion.url = url;
-            if (!url.isEmpty()) result.add(fileVersion);
-        }
-        return result;
-    }
 
-    // ---------------------------------------------------------------- Dependensi otomatis
-
-    private static final int MAX_DEPENDENCIES = 30;
-
-    /** File terbaik dari beberapa kandidat: utamakan rilis stabil, lalu yang paling baru. */
-    private static FileVersion best(List<FileVersion> files) {
-        FileVersion best = null;
-        for (FileVersion f : files) {
-            if (best == null
-                    || (f.releaseType < best.releaseType)
-                    || (f.releaseType == best.releaseType && f.published > best.published)) {
-                best = f;
-            }
-        }
-        return best;
-    }
-
-    /**
-     * Mencari semua dependensi WAJIB dari sebuah file (termasuk dependensi dari dependensinya),
-     * lengkap dengan file yang cocok untuk versi Minecraft dan loader yang dipakai.
-     * Dependensi yang tidak ketemu atau gagal dimuat dilewati, tidak membatalkan yang lain.
-     *
-     * @return daftar dependensi untuk dipasang (tanpa file utama), tidak pernah null
-     */
-    public static List<ResolvedDependency> resolveDependencies(String curseforgeKey, Item item, FileVersion file,
-                                                               String gameVersion, String loader) {
-        List<ResolvedDependency> result = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        seen.add(item.id);
-        List<FileVersion> queue = new ArrayList<>();
-        queue.add(file);
-        for (int qi = 0; qi < queue.size() && result.size() < MAX_DEPENDENCIES; qi++) {
-            for (Dependency dep : new ArrayList<>(queue.get(qi).dependencies)) {
-                if (result.size() >= MAX_DEPENDENCIES) break;
-                try {
-                    ResolvedDependency resolved = item.platform == PLATFORM_CURSEFORGE
-                            ? resolveCurseforge(curseforgeKey, dep, gameVersion, loader, seen)
-                            : resolveModrinth(dep, gameVersion, loader, seen);
-                    if (resolved != null) {
-                        result.add(resolved);
-                        queue.add(resolved.file);
+                final int depCount = installedDeps;
+                final List<String> depFailed = failed;
+                Tools.runOnUiThread(() -> {
+                    StringBuilder message = new StringBuilder(
+                            context.getString(R.string.m3_installed_to, folderFor(item.type)));
+                    if (depCount > 0) message.append('\n').append(context.getString(R.string.m3_deps_installed, depCount));
+                    if (!depFailed.isEmpty()) {
+                        message.append('\n').append(context.getString(R.string.m3_deps_failed, android.text.TextUtils.join(", ", depFailed)));
                     }
-                } catch (RuntimeException ignored) {
-                    // satu dependensi gagal dibaca: lewati saja
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show();
+                });
+            } catch (IOException e) {
+                Tools.showErrorRemote(e);
+            } finally {
+                ProgressLayout.clearProgress(ProgressLayout.INSTALL_MODPACK);
+            }
+        });
+    }
+
+    /** Unduh satu file (berjalan di thread latar). Dunia (saves) diekstrak ke folder tujuan. */
+    private void downloadOne(ContentApi.Item item, ContentApi.FileVersion file, File destinationDir, boolean isWorld) throws IOException {
+        String fileName = file.fileName == null || file.fileName.isEmpty() ? item.id + ".jar" : file.fileName;
+        fileName = FileUtils.escapeFileName(fileName);
+        File target = isWorld ? new File(Tools.DIR_CACHE, fileName) : new File(destinationDir, fileName);
+        DownloadUtils.downloadFileMonitored(file.url, target, null, (current, max) -> {
+            int percent = max > 0 ? (int) ((current * 100L) / max) : 0;
+            ProgressLayout.setProgress(ProgressLayout.INSTALL_MODPACK, percent, R.string.m3_downloading, item.title);
+        });
+        if (isWorld) {
+            try {
+                extractZip(target, destinationDir);
+            } finally {
+                //noinspection ResultOfMethodCallIgnored
+                target.delete();
+            }
+        }
+    }
+
+    private static void extractZip(File zip, File destinationDir) throws IOException {
+        String rootPath = destinationDir.getCanonicalPath() + File.separator;
+        FileUtils.ensureDirectory(destinationDir);
+        try (InputStream raw = new FileInputStream(zip); ZipInputStream zis = new ZipInputStream(raw)) {
+            ZipEntry entry;
+            byte[] buffer = new byte[16384];
+            while ((entry = zis.getNextEntry()) != null) {
+                File out = new File(destinationDir, entry.getName());
+                if (!out.getCanonicalPath().startsWith(rootPath)) throw new IOException("Bad zip entry: " + entry.getName());
+                if (entry.isDirectory()) {
+                    FileUtils.ensureDirectory(out);
+                    continue;
+                }
+                FileUtils.ensureParentDirectory(out);
+                try (OutputStream os = new FileOutputStream(out)) {
+                    int read;
+                    while ((read = zis.read(buffer)) != -1) os.write(buffer, 0, read);
                 }
             }
         }
-        return result;
     }
 
-    private static ResolvedDependency resolveModrinth(Dependency dep, String gameVersion, String loader, Set<String> seen) {
-        FileVersion chosen = null;
-        String projectId = dep.projectId;
-        if (projectId.isEmpty() || !seen.contains(projectId)) {
-            if (!dep.versionId.isEmpty()) {
-                JsonObject version = modrinth().get("version/" + dep.versionId, JsonObject.class);
-                if (version != null) {
-                    if (projectId.isEmpty()) projectId = str(version, "project_id");
-                    if (projectId.isEmpty() || seen.contains(projectId)) return null;
-                    chosen = parseModrinthVersion(version);
-                }
+    private class ContentAdapter extends RecyclerView.Adapter<ContentAdapter.Holder> {
+        @NonNull
+        @Override
+        public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            return new Holder(LayoutInflater.from(parent.getContext()).inflate(R.layout.item_dl_content, parent, false));
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull Holder holder, int position) {
+            ContentApi.Item item = mItems.get(position);
+            holder.title.setText(item.title);
+            holder.platform.setText(item.platform == ContentApi.PLATFORM_MODRINTH
+                    ? R.string.m3_platform_modrinth : R.string.m3_platform_curseforge);
+            holder.author.setText(item.author);
+            holder.downloads.setText(ContentApi.compact(item.downloads));
+            holder.follows.setText(ContentApi.compact(item.follows));
+            holder.desc.setText(item.description);
+            holder.tags.setText(item.tags);
+            ImageLoader.load(holder.icon, item.iconUrl, M3Dialog.dp(holder.icon.getContext(), 64));
+            holder.itemView.setOnClickListener(v -> {
+                mTypedVersion = mFilterVersion.getText().toString().trim();
+                mVersionPanel.open(item);
+            });
+            Fluid.pressAll(holder.itemView);
+            if (mContentAnimLeft > 0) {
+                mContentAnimLeft--;
+                Fluid.itemIn(holder.itemView, position);
+            } else {
+                Fluid.settle(holder.itemView);
             }
         }
-        if (projectId.isEmpty() || seen.contains(projectId)) return null;
-        if (chosen == null) {
-            HashMap<String, Object> params = new HashMap<>();
-            if (gameVersion != null && !gameVersion.isEmpty()) params.put("game_versions", "[\"" + gameVersion + "\"]");
-            if (loader != null && !loader.isEmpty()) params.put("loaders", "[\"" + loader + "\"]");
-            JsonArray response = params.isEmpty()
-                    ? modrinth().get("project/" + projectId + "/version", JsonArray.class)
-                    : modrinth().get("project/" + projectId + "/version", params, JsonArray.class);
-            if (response == null) return null;
-            List<FileVersion> candidates = new ArrayList<>();
-            for (JsonElement element : response) {
-                FileVersion f = parseModrinthVersion(element.getAsJsonObject());
-                if (f != null) candidates.add(f);
+
+        @Override
+        public int getItemCount() {
+            return mItems.size();
+        }
+
+        class Holder extends RecyclerView.ViewHolder {
+            final ImageView icon;
+            final TextView title, platform, author, downloads, follows, desc, tags;
+
+            Holder(@NonNull View itemView) {
+                super(itemView);
+                icon = itemView.findViewById(R.id.dlc_icon);
+                title = itemView.findViewById(R.id.dlc_title);
+                platform = itemView.findViewById(R.id.dlc_platform);
+                author = itemView.findViewById(R.id.dlc_author);
+                downloads = itemView.findViewById(R.id.dlc_downloads);
+                follows = itemView.findViewById(R.id.dlc_follows);
+                desc = itemView.findViewById(R.id.dlc_desc);
+                tags = itemView.findViewById(R.id.dlc_tags);
             }
-            chosen = best(candidates);
         }
-        if (chosen == null) return null;
-        seen.add(projectId);
-
-        Item dependencyItem = new Item();
-        dependencyItem.platform = PLATFORM_MODRINTH;
-        dependencyItem.type = TYPE_MOD;
-        dependencyItem.id = projectId;
-        dependencyItem.title = projectId;
-        JsonObject project = modrinth().get("project/" + projectId, JsonObject.class);
-        if (project != null) {
-            String title = str(project, "title");
-            if (!title.isEmpty()) dependencyItem.title = title;
-            dependencyItem.description = str(project, "description");
-            dependencyItem.iconUrl = str(project, "icon_url");
-        }
-        ResolvedDependency resolved = new ResolvedDependency();
-        resolved.item = dependencyItem;
-        resolved.file = chosen;
-        return resolved;
-    }
-
-    private static ResolvedDependency resolveCurseforge(String key, Dependency dep, String gameVersion, String loader,
-                                                        Set<String> seen) {
-        String projectId = dep.projectId;
-        if (projectId.isEmpty() || seen.contains(projectId)) return null;
-        HashMap<String, Object> params = new HashMap<>();
-        params.put("pageSize", 50);
-        if (gameVersion != null && !gameVersion.isEmpty()) params.put("gameVersion", gameVersion);
-        int loaderType = curseforgeLoader(loader);
-        if (loaderType != 0) params.put("modLoaderType", loaderType);
-        JsonObject response = curseforge(key).get("mods/" + projectId + "/files", params, JsonObject.class);
-        if (response == null) return null;
-        JsonArray data = response.getAsJsonArray("data");
-        if (data == null) return null;
-        List<FileVersion> candidates = new ArrayList<>();
-        for (JsonElement element : data) {
-            FileVersion f = parseCurseforgeFile(element.getAsJsonObject());
-            if (f != null) candidates.add(f);
-        }
-        FileVersion chosen = best(candidates);
-        if (chosen == null) return null;
-        seen.add(projectId);
-
-        Item dependencyItem = new Item();
-        dependencyItem.platform = PLATFORM_CURSEFORGE;
-        dependencyItem.type = TYPE_MOD;
-        dependencyItem.id = projectId;
-        dependencyItem.title = projectId;
-        JsonObject mod = curseforge(key).get("mods/" + projectId, JsonObject.class);
-        JsonObject modData = mod == null ? null : obj(mod, "data");
-        if (modData != null) {
-            String name = str(modData, "name");
-            if (!name.isEmpty()) dependencyItem.title = name;
-            dependencyItem.description = str(modData, "summary");
-        }
-        ResolvedDependency resolved = new ResolvedDependency();
-        resolved.item = dependencyItem;
-        resolved.file = chosen;
-        return resolved;
     }
 }

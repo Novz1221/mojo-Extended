@@ -2,18 +2,18 @@ package com.kdt.mcgui;
 
 
 import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.util.AttributeSet;
-import android.util.Log;
 import android.view.View;
-import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.TextView;
+import android.view.ViewGroup;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
-import androidx.constraintlayout.widget.ConstraintLayout;
 
 import git.artdeell.mojo.R;
 
@@ -22,14 +22,18 @@ import git.artdeell.mojo.progresskeeper.ProgressListener;
 import git.artdeell.mojo.progresskeeper.TaskCountListener;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 
-/** Class staring at specific values and automatically show something if the progress is present
- * Since progress is posted in a specific way, The packing/unpacking is handheld by the class
+/**
+ * Indikator progres berbentuk pill di pojok kiri bawah: trek abu-abu, isi biru yang memanjang,
+ * dan kotak kecil (thumb) di ujungnya. Muncul sendiri kalau ada tugas yang berjalan.
+ * Kalau ada beberapa tugas, yang ditampilkan adalah rata-ratanya. Tekan lama untuk melihat teks tiap tugas.
  *
  * This class relies on ExtraCore for its behavior.
  */
-public class ProgressLayout extends ConstraintLayout implements View.OnClickListener, TaskCountListener{
+public class ProgressLayout extends View implements TaskCountListener {
     public static final String UNPACK_RUNTIME = "unpack_runtime";
     public static final String DOWNLOAD_GAME = "download_minecraft";
     public static final String DOWNLOAD_VERSION_LIST = "download_verlist";
@@ -40,6 +44,9 @@ public class ProgressLayout extends ConstraintLayout implements View.OnClickList
     public static final String INSTANCE_INSTALL = "instance_install";
     public static final String DATA_MIGRATION = "data_migration";
     public static final String DRIVER_INSTALL = "driver_install";
+
+    private static final int COLOR_TRACK = 0xFF444444;
+    private static final int COLOR_FILL = 0xFF5E82B8;
 
     public ProgressLayout(@NonNull Context context) {
         super(context);
@@ -59,11 +66,19 @@ public class ProgressLayout extends ConstraintLayout implements View.OnClickList
     }
 
     private final ArrayList<LayoutProgressListener> mMap = new ArrayList<>();
-    private LinearLayout mLinearLayout;
-    private TextView mTaskNumberDisplayer;
-    private ImageView mFlipArrow;
+    /** Tugas yang sedang berjalan (kunci progres -> keadaan), hanya diubah di thread UI. */
+    private final Map<String, Task> mTasks = new LinkedHashMap<>();
+    private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF mRect = new RectF();
+    private float mDensity = 1f;
+    /** Progres yang digambar (0..1), bergerak halus menuju target. */
+    private float mShown, mTarget;
+    private boolean mAnimating;
 
-
+    private static final class Task {
+        int progress;
+        String text = "";
+    }
 
     public void observe(String progressKey){
         mMap.add(new LayoutProgressListener(progressKey));
@@ -81,14 +96,103 @@ public class ProgressLayout extends ConstraintLayout implements View.OnClickList
 
 
     private void init(){
-        inflate(getContext(), R.layout.view_progress, this);
-        mLinearLayout = findViewById(R.id.progress_linear_layout);
-        mTaskNumberDisplayer = findViewById(R.id.progress_textview);
-        mFlipArrow = findViewById(R.id.progress_flip_arrow);
-        setBackgroundColor(getResources().getColor(R.color.background_bottom_bar));
-        setOnClickListener(this);
+        mDensity = getResources().getDisplayMetrics().density;
+        setOnLongClickListener(v -> {
+            StringBuilder sb = new StringBuilder();
+            for (Task t : mTasks.values()) {
+                if (t.text.isEmpty()) continue;
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(t.text);
+            }
+            if (sb.length() > 0) Toast.makeText(getContext(), sb.toString(), Toast.LENGTH_LONG).show();
+            return true;
+        });
     }
 
+    // ---------------------------------------------------------------- Ukuran & gambar
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        int size = MeasureSpec.getSize(widthMeasureSpec);
+        int width = size;
+        // layar lebar: pill berhenti sebelum kartu akun di kanan (kira-kira 69% lebar layar)
+        if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE
+                && getParent() instanceof ViewGroup) {
+            int parentWidth = ((ViewGroup) getParent()).getWidth();
+            int left = 0;
+            ViewGroup.LayoutParams lp = getLayoutParams();
+            if (lp instanceof ViewGroup.MarginLayoutParams) left = ((ViewGroup.MarginLayoutParams) lp).leftMargin;
+            if (parentWidth > 0) width = Math.min(size, Math.max(0, (int) (parentWidth * 0.69f) - left));
+        }
+        setMeasuredDimension(width, Math.round(22 * mDensity));
+    }
+
+    @Override
+    protected void onDraw(@NonNull Canvas canvas) {
+        float w = getWidth(), h = getHeight();
+        // trek
+        mPaint.setColor(COLOR_TRACK);
+        mRect.set(0, 0, w, h);
+        canvas.drawRoundRect(mRect, h / 2f, h / 2f, mPaint);
+
+        float insetY = h * 0.25f;
+        float insetX = h * 0.46f;
+        float innerH = h - insetY * 2f;
+        float left = insetX, right = w - insetX;
+        float radius = innerH * 0.42f;
+        float thumbW = innerH * 0.96f;
+        float gap = innerH * 0.18f;
+        float avail = Math.max(0f, (right - left) - thumbW - gap);
+        float fillW = avail * Math.max(0f, Math.min(1f, mShown));
+
+        mPaint.setColor(COLOR_FILL);
+        if (fillW > 1f) {
+            mRect.set(left, insetY, left + fillW, insetY + innerH);
+            canvas.drawRoundRect(mRect, radius, radius, mPaint);
+        }
+        float thumbX = left + fillW + (fillW > 1f ? gap : 0f);
+        mRect.set(thumbX, insetY, thumbX + thumbW, insetY + innerH);
+        canvas.drawRoundRect(mRect, radius, radius, mPaint);
+    }
+
+    // ---------------------------------------------------------------- Keadaan
+
+    /** Hitung ulang progres gabungan (rata-rata semua tugas) dan gerakkan pill menujunya. */
+    private void recompute() {
+        int count = 0;
+        float sum = 0;
+        StringBuilder description = new StringBuilder();
+        for (Task t : mTasks.values()) {
+            sum += Math.max(0, Math.min(100, t.progress));
+            count++;
+            if (!t.text.isEmpty()) {
+                if (description.length() > 0) description.append(", ");
+                description.append(t.text);
+            }
+        }
+        mTarget = count == 0 ? 0f : sum / count / 100f;
+        setContentDescription(description.toString());
+        if (!mAnimating) {
+            mAnimating = true;
+            postOnAnimation(mStep);
+        }
+    }
+
+    private final Runnable mStep = new Runnable() {
+        @Override
+        public void run() {
+            float diff = mTarget - mShown;
+            if (Math.abs(diff) < 0.002f) {
+                mShown = mTarget;
+                mAnimating = false;
+                invalidate();
+                return;
+            }
+            mShown += diff * 0.18f;
+            invalidate();
+            postOnAnimation(this);
+        }
+    };
 
     /** Update the progress bar content */
     public static void setProgress(String progressKey, int progress){
@@ -127,60 +231,59 @@ public class ProgressLayout extends ConstraintLayout implements View.OnClickList
     }
 
     @Override
-    public void onClick(View v) {
-        mLinearLayout.setVisibility(mLinearLayout.getVisibility() == GONE ? VISIBLE : GONE);
-        mFlipArrow.setRotation(mLinearLayout.getVisibility() == GONE? 0 : 180);
-    }
-
-    @Override
     public boolean onUpdateTaskCount(int tc) {
         post(()->{
             if(tc > 0) {
-                mTaskNumberDisplayer.setText(getContext().getString(R.string.progresslayout_tasks_in_progress, tc));
-                setVisibility(VISIBLE);
-            }else
+                if (getVisibility() != VISIBLE) {
+                    setAlpha(0f);
+                    setVisibility(VISIBLE);
+                    animate().alpha(1f).setDuration(180).start();
+                }
+            } else {
+                mTasks.clear();
+                mShown = 0f;
+                mTarget = 0f;
                 setVisibility(GONE);
+            }
         });
         return false;
     }
 
     class LayoutProgressListener implements ProgressListener {
         final String progressKey;
-        final TextProgressBar textView;
-        final LinearLayout.LayoutParams params;
-        boolean isAttached = false;
         public LayoutProgressListener(String progressKey) {
             this.progressKey = progressKey;
-            textView = new TextProgressBar(getContext());
-            textView.setTextPadding(getContext().getResources().getDimensionPixelOffset(R.dimen._6sdp));
-            params = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, getResources().getDimensionPixelOffset(R.dimen._20sdp));
-            params.bottomMargin = getResources().getDimensionPixelOffset(R.dimen._6sdp);
             ProgressKeeper.addListener(progressKey, this);
         }
         @Override
         public void onProgressStarted() {
             post(()-> {
-                Log.i("ProgressLayout", "onProgressStarted");
-                if(!isAttached) mLinearLayout.addView(textView, params);
-                isAttached = true;
+                if (!mTasks.containsKey(progressKey)) mTasks.put(progressKey, new Task());
+                recompute();
             });
         }
 
         @Override
         public void onProgressUpdated(int progress, int resid, Object... va) {
             post(()-> {
-                textView.setProgress(progress);
-                if(resid != -1) textView.setText(getContext().getString(resid, va));
-                else if(va.length > 0 && va[0] != null)textView.setText((String)va[0]);
-                else textView.setText("");
+                Task task = mTasks.get(progressKey);
+                if (task == null) {
+                    task = new Task();
+                    mTasks.put(progressKey, task);
+                }
+                task.progress = progress;
+                if(resid != -1) task.text = getContext().getString(resid, va);
+                else if(va.length > 0 && va[0] != null) task.text = (String)va[0];
+                else task.text = "";
+                recompute();
             });
         }
 
         @Override
         public void onProgressEnded() {
             post(()-> {
-                mLinearLayout.removeView(textView);
-                isAttached = false;
+                mTasks.remove(progressKey);
+                recompute();
             });
         }
     }

@@ -224,6 +224,14 @@
     <string name="preference_use_angle_description">Allows using ANGLE instead of the system driver. Can fix graphical issues with mods on some GPUs</string>
     <string name="preference_force_english_title">Force language to English</string>
     <string name="preference_force_english_description">Allows you to see original strings, as intended by developers. Requires a restart.</string>
+    <string name="preference_custom_cursor_title">Kursor kustom</string>
+    <string name="preference_custom_cursor_summary">Pakai gambar (png, webp, jpg) atau animasi (gif, webp animasi) sebagai kursor mouse. Bawaan.</string>
+    <string name="preference_custom_cursor_current">Sekarang: %1$s</string>
+    <string name="cursor_pick_image">Pilih gambar / animasi</string>
+    <string name="cursor_reset_default">Kembali ke kursor bawaan</string>
+    <string name="cursor_saved">Kursor kustom dipasang: %1$s</string>
+    <string name="cursor_reset_done">Kursor dikembalikan ke bawaan</string>
+    <string name="cursor_import_failed">Gagal memasang kursor: %1$s</string>
     <string name="preference_edit_controls_title">Edit custom controls</string>
     <string name="preference_edit_controls_summary">Tweak the control scheme to fit your needs.</string>
 
