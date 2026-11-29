@@ -336,7 +336,7 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
                 mLyrics = null;
             }
             if (on) {
-                mLyrics = new git.artdeell.mojo.social.LyricsOverlay(this, (android.view.ViewGroup) findViewById(android.R.id.content));
+                mLyrics = new git.artdeell.mojo.social.LyricsOverlay(this, (android.view.ViewGroup) findViewById(android.R.id.content), true);
             }
             Toast.makeText(this, on ? "Lirik: nyala" : "Lirik: mati", Toast.LENGTH_SHORT).show();
         } catch (Throwable t) {
@@ -403,6 +403,7 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
     public void onResume() {
         super.onResume();
         ContextExecutor.setActivity(this);
+        if (mLyrics != null) mLyrics.onResume();
         if(PREF_ENABLE_GYRO) mGyroControl.enable();
         PLATFORM.setHovered(true);
     }

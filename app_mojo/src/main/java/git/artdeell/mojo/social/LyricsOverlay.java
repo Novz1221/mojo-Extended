@@ -111,6 +111,9 @@ public class LyricsOverlay {
     }
 
     private final Activity act;
+    private final boolean userAction;
+    private static boolean sPromptShown;
+    private android.app.AlertDialog accessDialog;
     private final Handler h = new Handler(Looper.getMainLooper());
     private final SharedPreferences prefs;
     private final Typeface font;
@@ -152,7 +155,13 @@ public class LyricsOverlay {
     private int curChunkWords;
 
     public LyricsOverlay(Activity activity, ViewGroup host) {
+        this(activity, host, false);
+    }
+
+    /** userAction = true kalau overlay dinyalakan sendiri oleh pengguna (menu), bukan otomatis saat game dibuka. */
+    public LyricsOverlay(Activity activity, ViewGroup host, boolean userAction) {
         act = activity;
+        this.userAction = userAction;
         prefs = act.getSharedPreferences(WORDS_PREFS, Context.MODE_PRIVATE);
         // status lama dari tombol di pill (bisa tersimpan "mati") dibuang; sekarang hanya menu samping yang mengatur
         wordsOn = true;
@@ -320,9 +329,43 @@ public class LyricsOverlay {
         }
     }
 
+    /** Popup: minta pengguna menyalakan akses notifikasi (dibutuhkan untuk membaca lagu yang diputar). */
+    private void promptAccess() {
+        // dinyalakan manual: selalu tampil. Otomatis saat game dibuka: cukup sekali per proses.
+        if (!userAction && sPromptShown) return;
+        sPromptShown = true;
+        try {
+            if (act.isFinishing() || (accessDialog != null && accessDialog.isShowing())) return;
+            accessDialog = new android.app.AlertDialog.Builder(act)
+                    .setTitle("Nyalakan lirik")
+                    .setMessage("Supaya lirik bisa muncul, Mojo perlu akses notifikasi untuk membaca lagu yang sedang diputar. "
+                            + "Di halaman berikutnya, nyalakan Mojo lalu kembali ke game.")
+                    .setPositiveButton("Buka pengaturan", (d, w) -> {
+                        try {
+                            act.startActivity(new android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+                        } catch (Throwable t) {
+                            Toast.makeText(act, "Tidak bisa membuka pengaturan akses notifikasi", Toast.LENGTH_LONG).show();
+                        }
+                    })
+                    .setNegativeButton("Nanti", null)
+                    .create();
+            accessDialog.show();
+        } catch (Throwable ignored) { }
+    }
+
+    /** Dipanggil saat game kembali ke depan: kalau akses baru saja diberikan, langsung mulai. */
+    public void onResume() {
+        try {
+            if (!started && hasAccess()) {
+                if (accessDialog != null) accessDialog.dismiss();
+                start();
+            }
+        } catch (Throwable ignored) { }
+    }
+
     private void start() {
         if (!hasAccess()) {
-            Toast.makeText(act, "Lirik: beri akses notifikasi dulu di Pengaturan > Lainnya", Toast.LENGTH_LONG).show();
+            promptAccess();
             return;
         }
         try {
@@ -650,6 +693,9 @@ public class LyricsOverlay {
     // ---- siklus hidup ----
 
     public void destroy() {
+        try {
+            if (accessDialog != null) accessDialog.dismiss();
+        } catch (Throwable ignored) { }
         ticking = false;
         started = false;
         h.removeCallbacksAndMessages(null);
