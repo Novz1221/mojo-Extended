@@ -30,6 +30,52 @@ public final class MrpackExporter {
     private MrpackExporter() {
     }
 
+    /** Dilaporkan selama ekspor berjalan. current = nama entri di dalam mrpack yang sedang ditulis. */
+    public interface ProgressCallback {
+        void onProgress(long done, long total, String current);
+    }
+
+    /** Pelacak byte yang sudah ditulis. Laporan dibatasi supaya tidak membanjiri UI. */
+    private static final class Tracker {
+        final ProgressCallback callback;
+        final long total;
+        long done;
+        long lastReport;
+        String current = "";
+
+        Tracker(ProgressCallback callback, long total) {
+            this.callback = callback;
+            this.total = total;
+        }
+
+        void file(String name) {
+            current = name;
+            report(true);
+        }
+
+        void add(long bytes) {
+            done += bytes;
+            report(false);
+        }
+
+        void report(boolean force) {
+            if (callback == null) return;
+            long now = System.nanoTime();
+            if (!force && now - lastReport < 120_000_000L) return; // paling sering ~8x per detik
+            lastReport = now;
+            callback.onProgress(done, total, current);
+        }
+    }
+
+    private static long sizeOf(File file) {
+        if (file.isFile()) return file.length();
+        File[] children = file.listFiles();
+        if (children == null) return 0;
+        long sum = 0;
+        for (File child : children) sum += sizeOf(child);
+        return sum;
+    }
+
     public static String suggestedFileName(String displayName) {
         String safe = displayName == null ? "" : displayName.replaceAll("[\\\\/:*?\"<>|\\s]+", "_");
         if (safe.isEmpty()) safe = "modpack";
@@ -37,6 +83,20 @@ public final class MrpackExporter {
     }
 
     public static void export(Instance instance, String displayName, OutputStream target) throws IOException {
+        export(instance, displayName, target, null);
+    }
+
+    public static void export(Instance instance, String displayName, OutputStream target,
+                              ProgressCallback callback) throws IOException {
+        File gameDir = instance.getGameDirectory();
+        // total ukuran dihitung dulu supaya persennya benar
+        long total = 0;
+        File icon = instance.getInstanceIconLocation();
+        if (icon.isFile()) total += icon.length();
+        for (String name : FILES) total += sizeOf(new File(gameDir, name));
+        for (String name : FOLDERS) total += sizeOf(new File(gameDir, name));
+        Tracker tracker = new Tracker(callback, Math.max(1, total));
+
         try (ZipOutputStream zip = new ZipOutputStream(target)) {
             byte[] buffer = new byte[64 * 1024];
 
@@ -44,38 +104,41 @@ public final class MrpackExporter {
             zip.write(buildIndex(instance, displayName).getBytes("UTF-8"));
             zip.closeEntry();
 
-            File icon = instance.getInstanceIconLocation();
-            if (icon.isFile()) addFile(zip, icon, OVERRIDES + "icon.webp", buffer);
+            if (icon.isFile()) addFile(zip, icon, OVERRIDES + "icon.webp", buffer, tracker);
 
-            File gameDir = instance.getGameDirectory();
             for (String name : FILES) {
                 File file = new File(gameDir, name);
-                if (file.isFile()) addFile(zip, file, OVERRIDES + name, buffer);
+                if (file.isFile()) addFile(zip, file, OVERRIDES + name, buffer, tracker);
             }
             for (String name : FOLDERS) {
                 File dir = new File(gameDir, name);
-                if (dir.isDirectory()) addDirectory(zip, dir, OVERRIDES + name, buffer);
+                if (dir.isDirectory()) addDirectory(zip, dir, OVERRIDES + name, buffer, tracker);
             }
         }
+        tracker.report(true);
     }
 
-    private static void addDirectory(ZipOutputStream zip, File dir, String entryPath, byte[] buffer) throws IOException {
+    private static void addDirectory(ZipOutputStream zip, File dir, String entryPath, byte[] buffer, Tracker tracker) throws IOException {
         File[] children = dir.listFiles();
         if (children == null) return;
         for (File child : children) {
             String childPath = entryPath + "/" + child.getName();
-            if (child.isDirectory()) addDirectory(zip, child, childPath, buffer);
-            else if (child.isFile()) addFile(zip, child, childPath, buffer);
+            if (child.isDirectory()) addDirectory(zip, child, childPath, buffer, tracker);
+            else if (child.isFile()) addFile(zip, child, childPath, buffer, tracker);
         }
     }
 
-    private static void addFile(ZipOutputStream zip, File file, String entryPath, byte[] buffer) throws IOException {
+    private static void addFile(ZipOutputStream zip, File file, String entryPath, byte[] buffer, Tracker tracker) throws IOException {
+        tracker.file(entryPath.startsWith(OVERRIDES) ? entryPath.substring(OVERRIDES.length()) : entryPath);
         ZipEntry entry = new ZipEntry(entryPath);
         entry.setTime(file.lastModified());
         zip.putNextEntry(entry);
         try (InputStream in = new FileInputStream(file)) {
             int read;
-            while ((read = in.read(buffer)) != -1) zip.write(buffer, 0, read);
+            while ((read = in.read(buffer)) != -1) {
+                zip.write(buffer, 0, read);
+                tracker.add(read);
+            }
         }
         zip.closeEntry();
     }

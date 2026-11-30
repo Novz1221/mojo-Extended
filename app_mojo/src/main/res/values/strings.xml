@@ -599,6 +599,7 @@
     <string name="control_command_speed">Kecepatan command</string>
     <string name="m3_export_mrpack">Ekspor Ke Mrpack</string>
     <string name="m3_export_mrpack_busy">Mengekspor mrpack…</string>
+    <string name="m3_export_mrpack_progress">Mengekspor mrpack: %1$s</string>
     <string name="m3_export_mrpack_done">Mrpack berhasil diekspor</string>
     <string name="m3_export_mrpack_failed">Gagal mengekspor: %1$s</string>
     <string name="m3_more">More</string>

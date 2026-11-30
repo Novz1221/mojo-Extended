@@ -6,6 +6,9 @@ import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.text.TextPaint;
+import android.text.TextUtils;
 import android.util.AttributeSet;
 import android.view.View;
 import android.view.ViewGroup;
@@ -44,9 +47,11 @@ public class ProgressLayout extends View implements TaskCountListener {
     public static final String INSTANCE_INSTALL = "instance_install";
     public static final String DATA_MIGRATION = "data_migration";
     public static final String DRIVER_INSTALL = "driver_install";
+    public static final String EXPORT_MODPACK = "export_modpack";
 
     private static final int COLOR_TRACK = 0xFF444444;
     private static final int COLOR_FILL = 0xFF5E82B8;
+    private static final float ROW_DP = 20f, PILL_DP = 22f;
 
     public ProgressLayout(@NonNull Context context) {
         super(context);
@@ -74,6 +79,10 @@ public class ProgressLayout extends View implements TaskCountListener {
     /** Progres yang digambar (0..1), bergerak halus menuju target. */
     private float mShown, mTarget;
     private boolean mAnimating;
+    private final TextPaint mTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    /** Teks tugas yang sedang tampil di atas pill (sudah dipotong sesuai lebar). */
+    private String mLabel = "";
+    private String mLastKey;
 
     private static final class Task {
         int progress;
@@ -97,6 +106,9 @@ public class ProgressLayout extends View implements TaskCountListener {
 
     private void init(){
         mDensity = getResources().getDisplayMetrics().density;
+        mTextPaint.setColor(0xFFE2E2E9);
+        mTextPaint.setTextSize(12f * getResources().getDisplayMetrics().scaledDensity);
+        mTextPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         setOnLongClickListener(v -> {
             StringBuilder sb = new StringBuilder();
             for (Task t : mTasks.values()) {
@@ -124,12 +136,37 @@ public class ProgressLayout extends View implements TaskCountListener {
             if (lp instanceof ViewGroup.MarginLayoutParams) left = ((ViewGroup.MarginLayoutParams) lp).leftMargin;
             if (parentWidth > 0) width = Math.min(size, Math.max(0, (int) (parentWidth * 0.69f) - left));
         }
-        setMeasuredDimension(width, Math.round(22 * mDensity));
+        // baris teks di atas + pill di bawah
+        setMeasuredDimension(width, Math.round((ROW_DP + PILL_DP) * mDensity));
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        updateLabel();
     }
 
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
-        float w = getWidth(), h = getHeight();
+        float w = getWidth();
+        float pillH = PILL_DP * mDensity;
+        float rowH = getHeight() - pillH;
+        float insetText = pillH * 0.46f;
+
+        // teks tugas di atas pill: kiri = apa yang sedang dikerjakan, kanan = persen
+        if (!mLabel.isEmpty()) {
+            float y = rowH / 2f - (mTextPaint.descent() + mTextPaint.ascent()) / 2f - 1f * mDensity;
+            mTextPaint.setTextAlign(Paint.Align.LEFT);
+            canvas.drawText(mLabel, insetText, y, mTextPaint);
+            if (mShown > 0.005f) {
+                mTextPaint.setTextAlign(Paint.Align.RIGHT);
+                canvas.drawText(Math.round(mShown * 100f) + "%", w - insetText, y, mTextPaint);
+            }
+        }
+
+        canvas.save();
+        canvas.translate(0f, rowH);
+        float h = pillH;
         // trek
         mPaint.setColor(COLOR_TRACK);
         mRect.set(0, 0, w, h);
@@ -153,6 +190,7 @@ public class ProgressLayout extends View implements TaskCountListener {
         float thumbX = left + fillW + (fillW > 1f ? gap : 0f);
         mRect.set(thumbX, insetY, thumbX + thumbW, insetY + innerH);
         canvas.drawRoundRect(mRect, radius, radius, mPaint);
+        canvas.restore();
     }
 
     // ---------------------------------------------------------------- Keadaan
@@ -172,9 +210,37 @@ public class ProgressLayout extends View implements TaskCountListener {
         }
         mTarget = count == 0 ? 0f : sum / count / 100f;
         setContentDescription(description.toString());
+        updateLabel();
         if (!mAnimating) {
             mAnimating = true;
             postOnAnimation(mStep);
+        }
+    }
+
+    /** Teks yang tampil: tugas yang terakhir diperbarui, ditambah jumlah tugas lain kalau ada. */
+    private void updateLabel() {
+        String text = "";
+        Task last = mLastKey == null ? null : mTasks.get(mLastKey);
+        if (last != null && !last.text.isEmpty()) {
+            text = last.text;
+        } else {
+            for (Task t : mTasks.values()) {
+                if (!t.text.isEmpty()) text = t.text;
+            }
+        }
+        int others = mTasks.size() - 1;
+        String suffix = others > 0 ? "  (+" + others + ")" : "";
+        // sisakan ruang untuk persen di kanan
+        float avail = getWidth() - PILL_DP * mDensity * 0.92f - mTextPaint.measureText("100%") - 8f * mDensity;
+        if (avail > 0) {
+            float suffixW = mTextPaint.measureText(suffix);
+            text = TextUtils.ellipsize(text, mTextPaint, Math.max(0f, avail - suffixW), TextUtils.TruncateAt.END).toString() + suffix;
+        } else {
+            text = text + suffix;
+        }
+        if (!text.equals(mLabel)) {
+            mLabel = text;
+            invalidate();
         }
     }
 
@@ -241,6 +307,8 @@ public class ProgressLayout extends View implements TaskCountListener {
                 }
             } else {
                 mTasks.clear();
+                mLastKey = null;
+                mLabel = "";
                 mShown = 0f;
                 mTarget = 0f;
                 setVisibility(GONE);
@@ -272,6 +340,7 @@ public class ProgressLayout extends View implements TaskCountListener {
                     mTasks.put(progressKey, task);
                 }
                 task.progress = progress;
+                mLastKey = progressKey;
                 if(resid != -1) task.text = getContext().getString(resid, va);
                 else if(va.length > 0 && va[0] != null) task.text = (String)va[0];
                 else task.text = "";
