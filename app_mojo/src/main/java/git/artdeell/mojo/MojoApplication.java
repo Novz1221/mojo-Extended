@@ -112,6 +112,7 @@ public class MojoApplication extends Application {
 						.concat("/x86");
 			}
 			AsyncAssetManager.unpackRuntime(getAssets());
+			git.artdeell.mojo.utils.Superlite.reset(this);
 			git.artdeell.mojo.utils.MemoryDiet.applyLimits(this);
 		} catch (Throwable throwable) {
 			Intent ferrorIntent = new Intent(this, FatalErrorActivity.class);
