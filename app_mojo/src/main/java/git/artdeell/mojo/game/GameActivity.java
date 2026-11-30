@@ -229,6 +229,8 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
         mControlLayout.setMenuListener(this);
         try {
             mSocial = new git.artdeell.mojo.social.SocialOverlay(this, (android.view.ViewGroup) findViewById(android.R.id.content));
+            // setelah rekaman dimulai dari bar sosial, menu samping ditutup supaya langsung kembali ke game
+            mSocial.setCloseMenu(() -> drawerLayout.closeDrawers());
         } catch (Throwable t) {
             mSocial = null;
         }
@@ -278,7 +280,7 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
             // Menu
             mRecorder = ScreenRecorder.attach(this);
             gameActionArrayAdapter = new GameMenuAdapter(this,
-                    getResources().getStringArray(R.array.menu_ingame), mRecorder);
+                    getResources().getStringArray(R.array.menu_ingame));
             gameActionClickListener = (parent, view, position, id) -> {
                 switch(position) {
                      case 0: dialogForceClose(GameActivity.this); break;
@@ -286,14 +288,6 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
                      case 2: dialogSendCustomKey(); break;
                      case 3: openQuickSettings(); break;
                      case 4: openCustomControls(); break;
-                     case GameMenuAdapter.POS_REC:
-                         drawerLayout.closeDrawers();
-                         mRecorder.toggle();
-                         return;
-                     case GameMenuAdapter.POS_SOURCE: mRecorder.cycleSource(); return;
-                     case GameMenuAdapter.POS_AUDIO: mRecorder.cycleAudio(); return;
-                     case GameMenuAdapter.POS_RES: mRecorder.cycleResolution(); return;
-                     case GameMenuAdapter.POS_FPS: mRecorder.cycleFps(); return;
                      case GameMenuAdapter.POS_SHOW_FPS: toggleShowFps(); return;
                      case GameMenuAdapter.POS_LYRICS: toggleLyrics(); return;
                 }
