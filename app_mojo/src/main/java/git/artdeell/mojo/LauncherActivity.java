@@ -78,6 +78,8 @@ public class LauncherActivity extends BaseActivity {
                     || f instanceof InstanceEditorFragment || f instanceof FileSelectorFragment
                     || f instanceof git.artdeell.mojo.social.SocialFragment;
             Fluid.fade(mHeaderBar, !ownHeader);
+            // progres: kiri bawah di menu utama, kanan atas di layar lain (tidak menimpa isi layar)
+            if (mProgressLayout != null) mProgressLayout.setDock(!(f instanceof MainMenuFragment));
         }
     };
 

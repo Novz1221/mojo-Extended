@@ -10,6 +10,8 @@ import android.graphics.Typeface;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.AttributeSet;
+import android.view.Gravity;
+import android.widget.FrameLayout;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Toast;
@@ -79,6 +81,8 @@ public class ProgressLayout extends View implements TaskCountListener {
     /** Progres yang digambar (0..1), bergerak halus menuju target. */
     private float mShown, mTarget;
     private boolean mAnimating;
+    /** true = menempel di kanan atas (layar selain menu utama), false = kiri bawah (menu utama). */
+    private boolean mTopDock;
     private final TextPaint mTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     /** Teks tugas yang sedang tampil di atas pill (sudah dipotong sesuai lebar). */
     private String mLabel = "";
@@ -121,20 +125,52 @@ public class ProgressLayout extends View implements TaskCountListener {
         });
     }
 
+    /**
+     * Pindahkan posisi pill. Di menu utama ada ruang kosong di kiri bawah; di layar lain (daftar mod,
+     * pengaturan, dst.) pill di kanan atas, di area judul yang kosong, supaya tidak menimpa isi layar.
+     */
+    public void setDock(boolean top) {
+        if (mTopDock == top) return;
+        mTopDock = top;
+        if (!(getLayoutParams() instanceof FrameLayout.LayoutParams)) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) getLayoutParams();
+        if (top) {
+            lp.gravity = Gravity.TOP | Gravity.END;
+            lp.topMargin = Math.round(6 * mDensity);
+            lp.bottomMargin = 0;
+            lp.setMarginStart(Math.round(12 * mDensity));
+            lp.setMarginEnd(Math.round(14 * mDensity));
+        } else {
+            lp.gravity = Gravity.BOTTOM | Gravity.START;
+            lp.topMargin = 0;
+            lp.bottomMargin = Math.round(12 * mDensity);
+            lp.setMarginStart(Math.round(36 * mDensity));
+            lp.setMarginEnd(Math.round(12 * mDensity));
+        }
+        setLayoutParams(lp);
+    }
+
     // ---------------------------------------------------------------- Ukuran & gambar
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         int size = MeasureSpec.getSize(widthMeasureSpec);
         int width = size;
-        // layar lebar: pill berhenti sebelum kartu akun di kanan (kira-kira 69% lebar layar)
-        if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE
-                && getParent() instanceof ViewGroup) {
+        if (getParent() instanceof ViewGroup) {
             int parentWidth = ((ViewGroup) getParent()).getWidth();
-            int left = 0;
-            ViewGroup.LayoutParams lp = getLayoutParams();
-            if (lp instanceof ViewGroup.MarginLayoutParams) left = ((ViewGroup.MarginLayoutParams) lp).leftMargin;
-            if (parentWidth > 0) width = Math.min(size, Math.max(0, (int) (parentWidth * 0.69f) - left));
+            boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+            if (parentWidth > 0) {
+                if (mTopDock) {
+                    // kanan atas: tidak lebih dari ~42% layar supaya tidak menutupi judul di kiri
+                    width = Math.min(size, (int) (parentWidth * (landscape ? 0.42f : 0.6f)));
+                } else if (landscape) {
+                    // kiri bawah: berhenti sebelum kartu akun di kanan (kira-kira 69% lebar layar)
+                    int left = 0;
+                    ViewGroup.LayoutParams lp = getLayoutParams();
+                    if (lp instanceof ViewGroup.MarginLayoutParams) left = ((ViewGroup.MarginLayoutParams) lp).leftMargin;
+                    width = Math.min(size, Math.max(0, (int) (parentWidth * 0.69f) - left));
+                }
+            }
         }
         // baris teks di atas + pill di bawah
         setMeasuredDimension(width, Math.round((ROW_DP + PILL_DP) * mDensity));
