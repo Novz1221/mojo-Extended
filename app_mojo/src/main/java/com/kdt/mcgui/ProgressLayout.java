@@ -301,9 +301,14 @@ public class ProgressLayout extends View implements TaskCountListener {
         post(()->{
             if(tc > 0) {
                 if (getVisibility() != VISIBLE) {
-                    setAlpha(0f);
-                    setVisibility(VISIBLE);
-                    animate().alpha(1f).setDuration(180).start();
+                    if (git.artdeell.mojo.utils.Superlite.isOn(getContext())) {
+                        setAlpha(1f);
+                        setVisibility(VISIBLE);
+                    } else {
+                        setAlpha(0f);
+                        setVisibility(VISIBLE);
+                        animate().alpha(1f).setDuration(180).start();
+                    }
                 }
             } else {
                 mTasks.clear();

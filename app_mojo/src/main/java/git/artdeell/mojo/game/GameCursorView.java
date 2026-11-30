@@ -49,6 +49,7 @@ public class GameCursorView extends View implements PlatformCursorImplementor {
     }
 
     private void loadCustomCursor(Context app) {
+        if (git.artdeell.mojo.utils.Superlite.isOn(app)) return; // Superlite: kursor bawaan saja
         final File file = CustomCursor.currentFile(app);
         if (file == null) return;
         // decode di thread latar supaya game tidak tertahan

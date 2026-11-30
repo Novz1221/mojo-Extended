@@ -231,6 +231,13 @@ public class LauncherActivity extends BaseActivity {
     }
 
     @Override
+    protected void onStop() {
+        super.onStop();
+        // launcher keluar dari layar (mis. masuk ke game): lepas cache gambar agar RAM kecil
+        git.artdeell.mojo.utils.MemoryDiet.trim(false);
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
         mProgressLayout.cleanUpObservers();

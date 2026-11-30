@@ -21,6 +21,7 @@ import git.artdeell.mojo.authenticator.accounts.Accounts;
 import git.artdeell.mojo.authenticator.accounts.Wardrobe;
 import git.artdeell.mojo.extra.ExtraConstants;
 import git.artdeell.mojo.utils.Fluid;
+import git.artdeell.mojo.utils.Superlite;
 import git.artdeell.mojo.extra.ExtraCore;
 import git.artdeell.mojo.extra.ExtraListener;
 import git.artdeell.mojo.instances.Instance;
@@ -32,7 +33,8 @@ public class MainMenuFragment extends Fragment {
     public static final String TAG = "MainMenuFragment";
 
     private ImageView mHead, mAddIcon, mVersionIcon;
-    private TextView mAccountName, mAccountType, mVersionText;
+    private TextView mAccountName, mAccountType, mVersionText, mSuperlite;
+    private View mSocialTile;
 
     private final ExtraListener<Object> mRefreshListener = (key, value) -> {
         Tools.runOnUiThread(this::refresh);
@@ -80,6 +82,21 @@ public class MainMenuFragment extends Fragment {
         ExtraCore.addExtraListener(ExtraConstants.ACCOUNTS_CHANGED, mRefreshListener);
         ExtraCore.addExtraListener(ExtraConstants.REFRESH_VERSION_SPINNER, mRefreshListener);
 
+        mSuperlite = view.findViewById(R.id.home_superlite);
+        mSocialTile = view.findViewById(R.id.tile_social);
+        mSuperlite.setOnClickListener(v -> {
+            boolean on = !Superlite.isOn(requireContext());
+            Superlite.set(requireContext(), on);
+            git.artdeell.mojo.utils.MemoryDiet.applyLimits(requireContext());
+            git.artdeell.mojo.utils.MemoryDiet.trim(on);
+            applySuperlite();
+            android.widget.Toast.makeText(requireContext(),
+                    on ? R.string.superlite_on : R.string.superlite_off, android.widget.Toast.LENGTH_LONG).show();
+        });
+        applySuperlite();
+
+        // mode Superlite: tanpa animasi masuk dan efek tekan
+        if (Superlite.isOn(requireContext())) return;
         Fluid.pressAll(view);
         android.view.ViewGroup root = (android.view.ViewGroup) view;
         android.view.ViewGroup left = (android.view.ViewGroup) root.getChildAt(0);
@@ -87,6 +104,15 @@ public class MainMenuFragment extends Fragment {
         android.view.ViewGroup panel = (android.view.ViewGroup) left.getChildAt(1);
         Fluid.stagger(left.getChildAt(0), panel.getChildAt(0), panel.getChildAt(1), left.getChildAt(2),
                 right.getChildAt(0), right.getChildAt(1));
+    }
+
+    /** Warna tombol SUPERLITE sesuai keadaan, dan sembunyikan tombol Sosial (fitur eksklusif) saat nyala. */
+    private void applySuperlite() {
+        boolean on = Superlite.isOn(requireContext());
+        mSuperlite.setBackgroundResource(on ? R.drawable.m3_button_primary : R.drawable.m3_pill);
+        mSuperlite.setTextColor(androidx.core.content.ContextCompat.getColor(requireContext(),
+                on ? R.color.m3_on_primary : R.color.m3_text_dim));
+        mSocialTile.setVisibility(on ? View.GONE : View.VISIBLE);
     }
 
     private void openFiles() {

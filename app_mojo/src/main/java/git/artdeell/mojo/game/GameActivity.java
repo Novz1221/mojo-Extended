@@ -227,7 +227,10 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
         setContentView(resId);
         bindValues();
         mControlLayout.setMenuListener(this);
+        // mode Superlite: tanpa bar sosial, lirik, dan perekam layar (hemat RAM)
+        final boolean lite = git.artdeell.mojo.utils.Superlite.isOn(this);
         try {
+            if (lite) throw new IllegalStateException("superlite");
             mSocial = new git.artdeell.mojo.social.SocialOverlay(this, (android.view.ViewGroup) findViewById(android.R.id.content));
             // setelah rekaman dimulai dari bar sosial, menu samping ditutup supaya langsung kembali ke game
             mSocial.setCloseMenu(() -> drawerLayout.closeDrawers());
@@ -235,7 +238,7 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
             mSocial = null;
         }
         try {
-            if (androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
+            if (!lite && androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
                     .getBoolean(git.artdeell.mojo.social.LyricsOverlay.PREF_KEY, true)) {
                 mLyrics = new git.artdeell.mojo.social.LyricsOverlay(this, (android.view.ViewGroup) findViewById(android.R.id.content));
             }
@@ -278,7 +281,7 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
             setTitle("MojoLauncher (" + version + ")");
 
             // Menu
-            mRecorder = ScreenRecorder.attach(this);
+            if (!git.artdeell.mojo.utils.Superlite.isOn(this)) mRecorder = ScreenRecorder.attach(this);
             gameActionArrayAdapter = new GameMenuAdapter(this,
                     getResources().getStringArray(R.array.menu_ingame));
             gameActionClickListener = (parent, view, position, id) -> {

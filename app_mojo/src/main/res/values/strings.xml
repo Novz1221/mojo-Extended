@@ -584,6 +584,9 @@
     <string name="warn_auth_type_missing">%s is not available, using local account</string>
     <string name="m3_back">Back</string>
     <string name="m3_home">Home</string>
+    <string name="superlite_label">SUPERLITE</string>
+    <string name="superlite_on">Superlite NYALA. Animasi, Sosial, lirik, perekam layar, dan kursor kustom dimatikan. Berlaku penuh saat game dibuka lagi.</string>
+    <string name="superlite_off">Superlite mati. Semua fitur kembali normal.</string>
     <string name="m3_menu">MENU</string>
     <string name="m3_settings">Settings</string>
     <string name="m3_download">Download</string>

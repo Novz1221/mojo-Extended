@@ -11,6 +11,7 @@ import androidx.core.content.ContextCompat;
 
 import git.artdeell.mojo.R;
 import git.artdeell.mojo.prefs.LauncherPreferences;
+import git.artdeell.mojo.utils.Superlite;
 
 /** Material 3 styled in-game side menu. Perekam layar sekarang ada di bar sosial (tombol di bawah Chat). */
 public class GameMenuAdapter extends BaseAdapter {
@@ -18,15 +19,18 @@ public class GameMenuAdapter extends BaseAdapter {
 
     private final Context context;
     private final String[] actions;
+    private final boolean lite;
 
     public GameMenuAdapter(Context context, String[] actions) {
         this.context = context;
         this.actions = actions;
+        this.lite = Superlite.isOn(context);
     }
 
     @Override
     public int getCount() {
-        return actions.length + 2;
+        // Superlite: tanpa item Lirik
+        return actions.length + (lite ? 1 : 2);
     }
 
     @Override
@@ -43,7 +47,8 @@ public class GameMenuAdapter extends BaseAdapter {
     public View getView(int position, View convertView, ViewGroup parent) {
         TextView tv = (TextView) (convertView != null ? convertView
                 : LayoutInflater.from(context).inflate(R.layout.item_drawer_m3, parent, false));
-        tv.setBackgroundResource(R.drawable.m3_drawer_item);
+        if (lite) tv.setBackground(null); // menu polos tanpa kotak membulat
+        else tv.setBackgroundResource(R.drawable.m3_drawer_item);
         tv.setTextColor(ContextCompat.getColor(context, R.color.m3_text));
         tv.setText(label(position));
         return tv;

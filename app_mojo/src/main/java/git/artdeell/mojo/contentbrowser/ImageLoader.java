@@ -12,9 +12,25 @@ import java.io.ByteArrayOutputStream;
 
 /** Minimal in-memory image loader for the thumbnails in the content lists. */
 public final class ImageLoader {
-    private static final LruCache<String, Bitmap> CACHE = new LruCache<>(80);
+    // Dibatasi menurut ukuran byte (bukan jumlah gambar), supaya daftar mod yang panjang tidak menumpuk RAM.
+    private static final LruCache<String, Bitmap> CACHE = new LruCache<String, Bitmap>(4 * 1024 * 1024) {
+        @Override
+        protected int sizeOf(String key, Bitmap value) {
+            return value.getByteCount();
+        }
+    };
 
     private ImageLoader() {}
+
+    /** Ubah batas cache (dalam byte). */
+    public static void setLimit(int bytes) {
+        CACHE.resize(Math.max(256 * 1024, bytes));
+    }
+
+    /** Kosongkan cache; gambar dimuat ulang kalau dibutuhkan lagi. */
+    public static void clear() {
+        CACHE.evictAll();
+    }
 
     public static void load(ImageView view, String url, int targetPx) {
         view.setTag(url);
