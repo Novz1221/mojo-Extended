@@ -237,6 +237,14 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
         } catch (Throwable t) {
             mSocial = null;
         }
+        // jembatan WebView untuk mod Web Screens (halaman web di dalam game); mati di mode Superlite
+        if (!lite) {
+            try {
+                git.artdeell.mojo.webbridge.WebBridgeServer.setActivity(this);
+            } catch (Throwable t) {
+                Log.e("WebBridge", "Gagal menyalakan web bridge", t);
+            }
+        }
         try {
             if (!lite && androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
                     .getBoolean(git.artdeell.mojo.social.LyricsOverlay.PREF_KEY, true)) {
@@ -434,6 +442,9 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
 
     @Override
     protected void onDestroy() {
+        try {
+            git.artdeell.mojo.webbridge.WebBridgeServer.clearActivity(this);
+        } catch (Throwable ignored) { }
         if (mSocial != null) mSocial.destroy();
         if (mLyrics != null) mLyrics.destroy();
         ScreenRecorder.stopNow();
