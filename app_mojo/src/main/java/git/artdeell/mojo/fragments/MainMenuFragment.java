@@ -33,7 +33,7 @@ public class MainMenuFragment extends Fragment {
     public static final String TAG = "MainMenuFragment";
 
     private ImageView mHead, mAddIcon, mVersionIcon;
-    private TextView mAccountName, mAccountType, mVersionText, mSuperlite;
+    private TextView mAccountName, mAccountType, mVersionText;
     private View mSocialTile;
 
     private final ExtraListener<Object> mRefreshListener = (key, value) -> {
@@ -82,17 +82,7 @@ public class MainMenuFragment extends Fragment {
         ExtraCore.addExtraListener(ExtraConstants.ACCOUNTS_CHANGED, mRefreshListener);
         ExtraCore.addExtraListener(ExtraConstants.REFRESH_VERSION_SPINNER, mRefreshListener);
 
-        mSuperlite = view.findViewById(R.id.home_superlite);
         mSocialTile = view.findViewById(R.id.tile_social);
-        mSuperlite.setOnClickListener(v -> {
-            boolean on = !Superlite.isOn(requireContext());
-            Superlite.set(requireContext(), on);
-            git.artdeell.mojo.utils.MemoryDiet.applyLimits(requireContext());
-            git.artdeell.mojo.utils.MemoryDiet.trim(on);
-            applySuperlite();
-            android.widget.Toast.makeText(requireContext(),
-                    on ? R.string.superlite_on : R.string.superlite_off, android.widget.Toast.LENGTH_LONG).show();
-        });
         applySuperlite();
 
         // mode Superlite: tanpa animasi masuk dan efek tekan
@@ -106,12 +96,9 @@ public class MainMenuFragment extends Fragment {
                 right.getChildAt(0), right.getChildAt(1));
     }
 
-    /** Warna tombol SUPERLITE sesuai keadaan, dan sembunyikan tombol Sosial (fitur eksklusif) saat nyala. */
+    /** Sembunyikan tombol Sosial (fitur eksklusif) saat mode Superlite nyala. */
     private void applySuperlite() {
         boolean on = Superlite.isOn(requireContext());
-        mSuperlite.setBackgroundResource(on ? R.drawable.m3_button_primary : R.drawable.m3_pill);
-        mSuperlite.setTextColor(androidx.core.content.ContextCompat.getColor(requireContext(),
-                on ? R.color.m3_on_primary : R.color.m3_text_dim));
         mSocialTile.setVisibility(on ? View.GONE : View.VISIBLE);
     }
 
