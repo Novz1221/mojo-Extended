@@ -689,26 +689,8 @@ public class DownloadFragment extends Fragment {
         return new String[]{gameVersion, loader};
     }
 
-    private static final Pattern MOD_BASE_NAME = Pattern.compile("^(.+?)[-_+]v?\\d");
-
-    private static String modBaseName(String fileName) {
-        Matcher m = MOD_BASE_NAME.matcher(fileName);
-        if (m.find()) return m.group(1).toLowerCase(Locale.ROOT);
-        int dot = fileName.lastIndexOf('.');
-        return (dot > 0 ? fileName.substring(0, dot) : fileName).toLowerCase(Locale.ROOT);
-    }
-
-    /** Sudah ada file yang sama, atau mod yang sama dengan versi lain, di folder mods? */
     private static boolean alreadyInstalled(File dir, String fileName) {
-        if (new File(dir, fileName).exists()) return true;
-        File[] existing = dir.listFiles();
-        if (existing == null) return false;
-        String base = modBaseName(fileName);
-        for (File f : existing) {
-            String name = f.getName();
-            if (name.endsWith(".jar") && modBaseName(name).equals(base)) return true;
-        }
-        return false;
+        return git.artdeell.mojo.contentbrowser.ModFiles.alreadyInstalled(dir, fileName);
     }
 
     private void setupVersionPanel(View view) {

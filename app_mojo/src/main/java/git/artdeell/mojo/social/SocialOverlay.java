@@ -72,7 +72,7 @@ import git.artdeell.mojo.utils.M3Dialog;
  * overlay hanya mengirim perintah dan menerima status lewat broadcast.
  */
 public class SocialOverlay {
-    private static final int PAGE_NONE = 0, PAGE_FRIENDS = 1, PAGE_VOICE = 2, PAGE_CHAT = 3, PAGE_SETTINGS = 4, PAGE_REQUESTS = 5, PAGE_REC = 6;
+    private static final int PAGE_NONE = 0, PAGE_FRIENDS = 1, PAGE_VOICE = 2, PAGE_CHAT = 3, PAGE_SETTINGS = 4, PAGE_REQUESTS = 5, PAGE_REC = 6, PAGE_DL = 7;
     private static final int MAX_VOICE = 6;
     private static final long POLL_MS = 3000, COOLDOWN_MS = 3000, VOICE_STALE_MS = 90000;
     private static final int REQ_MIC = 7712;
@@ -93,7 +93,7 @@ public class SocialOverlay {
     private final LinearLayout toolbar;
     private final LinearLayout strip;
     private final FrameLayout panel;
-    private final ImageView[] toolButtons = new ImageView[4];
+    private final ImageView[] toolButtons = new ImageView[5];
     private final SharedPreferences notifPrefs;
     private ImageView bellBtn, closeBtn;
 
@@ -217,6 +217,18 @@ public class SocialOverlay {
         LinearLayout.LayoutParams recLp = new LinearLayout.LayoutParams(dp(44), dp(44));
         recLp.topMargin = dp(5);
         toolbar.addView(recBtn, recLp);
+        // tombol Download, di bawah Screen recording
+        ImageView dlBtn = new ImageView(activity);
+        dlBtn.setImageResource(R.drawable.ic_m3_download);
+        dlBtn.setColorFilter(0xFFFFFFFF);
+        dlBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
+        dlBtn.setBackground(bg(C_TOOL_BTN, 10));
+        dlBtn.setClickable(true);
+        dlBtn.setOnClickListener(v -> togglePage(PAGE_DL));
+        toolButtons[4] = dlBtn;
+        LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        dlLp.topMargin = dp(5);
+        toolbar.addView(dlBtn, dlLp);
         bellBtn = new ImageView(activity);
         bellBtn.setImageResource(notifOn() ? R.drawable.ic_social_bell : R.drawable.ic_social_bell_off);
         bellBtn.setColorFilter(0xFFFFFFFF);
@@ -752,6 +764,16 @@ public class SocialOverlay {
             positionStrip();
             return;
         }
+        if (p == PAGE_DL) {
+            // menu Download: tidak butuh login sosial
+            View dv = new GameDownloadPanel(act, font).view();
+            panel.addView(dv, new FrameLayout.LayoutParams(-1, -1));
+            addPanelClose(dv);
+            if (wasOpen) fadeIn(dv);
+            highlight();
+            positionStrip();
+            return;
+        }
         if (!client.isLoggedIn()) {
             LinearLayout c = column();
             c.addView(label("SOSIAL", 26, C_TITLE));
@@ -807,7 +829,7 @@ public class SocialOverlay {
 
     private void highlight() {
         if (closeBtn != null) closeBtn.setVisibility(page != PAGE_NONE ? View.VISIBLE : View.GONE);
-        int active = page == PAGE_FRIENDS || page == PAGE_REQUESTS ? 0 : page == PAGE_VOICE || page == PAGE_SETTINGS ? 1 : page == PAGE_CHAT ? 2 : page == PAGE_REC ? 3 : -1;
+        int active = page == PAGE_FRIENDS || page == PAGE_REQUESTS ? 0 : page == PAGE_VOICE || page == PAGE_SETTINGS ? 1 : page == PAGE_CHAT ? 2 : page == PAGE_REC ? 3 : page == PAGE_DL ? 4 : -1;
         for (int i = 0; i < toolButtons.length; i++) toolButtons[i].setBackground(bg(i == active ? C_TOOL_ON : C_TOOL_BTN, 10));
     }
 
