@@ -297,7 +297,14 @@ public final class YouTubeMusicApi {
                     c.setRequestProperty("User-Agent", s.userAgent);
                     c.setRequestProperty("Range", "bytes=" + pos + "-" + end);
                     int code = c.getResponseCode();
-                    if (code == 416 && total <= 0) break;
+                    if (code == 416) {
+                        // 416 setelah ada data = akhir file tercapai
+                        if (pos > 0) break;
+                        // potongan pertama ditolak: ambil seluruh file dalam satu permintaan tanpa rentang
+                        c.disconnect();
+                        pos = downloadWhole(s, out, buf);
+                        break;
+                    }
                     if (code / 100 != 2) throw new IOException("Server audio menjawab HTTP " + code);
                     long got = 0;
                     try (InputStream in = c.getInputStream()) {
@@ -323,6 +330,28 @@ public final class YouTubeMusicApi {
             throw new IOException("Audio kosong");
         }
         if (!part.renameTo(target)) throw new IOException("Gagal menyimpan audio");
+    }
+
+    private static long downloadWhole(Stream s, OutputStream out, byte[] buf) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(s.url).openConnection();
+        try {
+            c.setConnectTimeout(TIMEOUT_MS);
+            c.setReadTimeout(TIMEOUT_MS);
+            c.setRequestProperty("User-Agent", s.userAgent);
+            int code = c.getResponseCode();
+            if (code / 100 != 2) throw new IOException("Server audio menjawab HTTP " + code + " (tanpa rentang)");
+            long got = 0;
+            try (InputStream in = c.getInputStream()) {
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                    got += n;
+                }
+            }
+            return got;
+        } finally {
+            c.disconnect();
+        }
     }
 
     // ------------------------------------------------------------------ HTTP
