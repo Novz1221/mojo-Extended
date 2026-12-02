@@ -1,0 +1,11 @@
+--- .github/workflows/release-apk.yml	2026-12-02 13:07:08.303419173 +0700
++++ .github/workflows/release-apk.yml	2026-12-02 13:07:08.663452625 +0700
+@@ -46,6 +46,8 @@
+ 
+       # Debug signing key is the same on every build, so updates install over older versions
+       - name: Build arm64 and arm32 APKs
++        env:
++          MOJO_VERSION_NAME: ${{ inputs.version_name }}
+         run: gradle :app_mojo:assembleFullDebug
+ 
+       - name: Prepare changelog

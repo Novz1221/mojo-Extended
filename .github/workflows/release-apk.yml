@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: "Version name, for example 1.0.1"
+        description: "2.3"
         required: true
       changelog:
         description: "Changelog (optional, use \\n for a new line). Empty = use changelog.txt in the repo"

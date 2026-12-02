@@ -1,0 +1,63 @@
+diff -ruN a/.github/workflows/android.yml b/.github/workflows/android.yml
+--- a/.github/workflows/android.yml	2026-12-02 13:14:56.001383223 +0700
++++ b/.github/workflows/android.yml	2026-12-02 13:14:56.468170550 +0700
+@@ -64,47 +64,27 @@
+         run: |
+           # Build the launcher
+           gradle :app_mojo:assembleFullDebug
+-          mv app_mojo/build/outputs/apk/full/debug/app_mojo-full-debug.apk out/app-debug-full.apk
++          # APKs are split per ABI, so the file names contain the architecture
++          d=app_mojo/build/outputs/apk/full/debug
++          mv "$(ls $d/*arm64-v8a*.apk | head -n1)" out/app-debug-full-arm64-v8a.apk
++          mv "$(ls $d/*armeabi-v7a*.apk | head -n1)" out/app-debug-full-armeabi-v7a.apk
+ 
+       - name: Build Debug .apk (No runtime)
+         run: |
+           gradle :app_mojo:assembleNoruntimeDebug
+-          mv app_mojo/build/outputs/apk/noruntime/debug/app_mojo-noruntime-debug.apk out/app-debug-noruntime.apk
++          d=app_mojo/build/outputs/apk/noruntime/debug
++          mv "$(ls $d/*arm64-v8a*.apk | head -n1)" out/app-debug-noruntime-arm64-v8a.apk
++          mv "$(ls $d/*armeabi-v7a*.apk | head -n1)" out/app-debug-noruntime-armeabi-v7a.apk
+       - name: Build Nightly Release .apk
+         if: github.repository_owner == 'MojoLauncher' && github.ref_name == 'v3_openjdk'
+         run: |
+           gradle :app_mojo:assembleFullPubRelease
+           mv app_mojo/build/outputs/apk/full/pubRelease/app_mojo-full-pubRelease.apk out/MojoLauncher-release.apk
+-      - name: Gen md5sums
+-        run: |
+-          md5sum out/app-debug-full.apk > out/app-debug-full.md5
+-          md5sum out/app-debug-noruntime.apk > out/app-debug-noruntime.md5
+-
+-      # Debug APKs are uploaded to Pixeldrain (no GitHub artifact quota used).
+-      # Needs the repository secret PIXELDRAIN_API_KEY (Settings > Secrets and variables > Actions).
+-      - name: Upload Debug APKs to Pixeldrain
+-        if: github.event_name != 'pull_request'
+-        env:
+-          PIXELDRAIN_API_KEY: ${{ secrets.PIXELDRAIN_API_KEY }}
+-        run: |
+-          if [ -z "$PIXELDRAIN_API_KEY" ]; then
+-            echo "::error::Secret PIXELDRAIN_API_KEY is not set"
+-            exit 1
+-          fi
+-          {
+-            echo "### Pixeldrain downloads"
+-            echo "Commit: ${GITHUB_SHA}"
+-            echo
+-          } >> "$GITHUB_STEP_SUMMARY"
+-          for f in out/app-debug-full.apk out/app-debug-noruntime.apk; do
+-            resp=$(curl --fail --silent --show-error \
+-              -u ":${PIXELDRAIN_API_KEY}" \
+-              -F "file=@${f}" \
+-              https://pixeldrain.com/api/file)
+-            id=$(echo "$resp" | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
+-            echo "$(basename "$f"): https://pixeldrain.com/u/${id}"
+-            echo "- $(basename "$f"): https://pixeldrain.com/u/${id}" >> "$GITHUB_STEP_SUMMARY"
+-          done
++      - name: Upload debug APKs
++        uses: actions/upload-artifact@v4
++        with:
++          name: debug-apks
++          path: out/*.apk
+ 
+       - name: Release Nightly APK
+         if: github.repository_owner == 'MojoLauncher' && github.ref_name == 'v3_openjdk'
