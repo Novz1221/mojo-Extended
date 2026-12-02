@@ -63,6 +63,20 @@ public final class MusicPanel {
 
     private final MusicPlayer.Listener listener = this::refresh;
 
+    public interface Expander {
+        void expand(boolean big);
+    }
+
+    private Runnable onClose;
+    private Expander onExpand;
+
+    /** Dipasang oleh SocialOverlay: tombol X menutup panel; layar pencarian meminta panel diperbesar. */
+    public MusicPanel host(Runnable close, Expander expand) {
+        this.onClose = close;
+        this.onExpand = expand;
+        return this;
+    }
+
     public MusicPanel(Activity act, Typeface font) {
         this.act = act;
         this.font = font;
@@ -105,10 +119,16 @@ public final class MusicPanel {
         // judul + tombol cari di pojok kanan atas
         LinearLayout head = new LinearLayout(act);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(label("MUSIK", 24, C_TITLE, true));
+        ImageView close = circle(R.drawable.ic_m3_close, 36, 0xFFE8003B, 0xFFFFFFFF, v -> {
+            if (onClose != null) onClose.run();
+        });
+        head.addView(close, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        TextView ttl = label("MUSIK", 20, C_TITLE, true);
+        ttl.setPadding(dp(10), 0, 0, 0);
+        head.addView(ttl);
         head.addView(new View(act), new LinearLayout.LayoutParams(0, 1, 1f));
-        ImageView search = circle(R.drawable.ic_m3_search, 40, C_BTN, 0xFFFFFFFF, v -> showSearch());
-        head.addView(search, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        ImageView search = circle(R.drawable.ic_m3_search, 36, C_BTN, 0xFFFFFFFF, v -> showSearch());
+        head.addView(search, new LinearLayout.LayoutParams(dp(36), dp(36)));
         col.addView(head, new LinearLayout.LayoutParams(-1, -2));
 
         // kartu
@@ -140,7 +160,7 @@ public final class MusicPanel {
         fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0x00000000, C_CARD}));
         coverFrame.addView(fade, new FrameLayout.LayoutParams(-1, -1));
-        coverHint = label("gambar music", 16, 0xFFFFFFFF, false);
+        coverHint = label("", 16, 0xFFFFFFFF, false);
         coverHint.setGravity(Gravity.CENTER);
         coverFrame.addView(coverHint, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         card.addView(coverFrame, new LinearLayout.LayoutParams(-1, 0, 1f));
@@ -269,12 +289,14 @@ public final class MusicPanel {
     private void showSearch() {
         playerView.setVisibility(View.GONE);
         searchView.setVisibility(View.VISIBLE);
+        if (onExpand != null) onExpand.expand(true);
         renderSearch();
     }
 
     private void hideSearch() {
         searchView.setVisibility(View.GONE);
         playerView.setVisibility(View.VISIBLE);
+        if (onExpand != null) onExpand.expand(false);
     }
 
     private void askQuery() {

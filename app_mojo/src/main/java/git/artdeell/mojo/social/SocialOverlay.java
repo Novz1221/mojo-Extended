@@ -766,6 +766,7 @@ public class SocialOverlay {
         msgBox = null;
         boolean wasOpen = panel.getVisibility() == View.VISIBLE && panel.getAlpha() >= 1f;
         panel.removeAllViews();
+        sizePanel(p == PAGE_MUSIC ? 1 : 0);
         openPanel();
         if (p == PAGE_REC) {
             View rv = buildRecord();
@@ -788,7 +789,8 @@ public class SocialOverlay {
         }
         if (p == PAGE_MUSIC) {
             // menu Musik: tidak butuh login sosial
-            View mv = new MusicPanel(act, font).view();
+            View mv = new MusicPanel(act, font)
+                    .host(this::closePage, big -> sizePanel(big ? 2 : 1)).view();
             panel.addView(mv, new FrameLayout.LayoutParams(-1, -1));
             if (wasOpen) fadeIn(mv);
             highlight();
@@ -829,6 +831,23 @@ public class SocialOverlay {
             loadChatTabs();
             loadMessages();
         }
+    }
+
+    /** 0 = penuh (halaman lain), 1 = kartu musik kecil, 2 = musik saat mencari lagu. */
+    private void sizePanel(int mode) {
+        android.util.DisplayMetrics dm = act.getResources().getDisplayMetrics();
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) panel.getLayoutParams();
+        if (mode == 0) {
+            lp.width = (int) (dm.widthPixels * 0.56f);
+            lp.height = -1;
+        } else if (mode == 1) {
+            lp.width = Math.max((int) (dm.widthPixels * 0.29f), dp(250));
+            lp.height = (int) (dm.heightPixels * 0.70f);
+        } else {
+            lp.width = (int) (dm.widthPixels * 0.42f);
+            lp.height = -1;
+        }
+        panel.setLayoutParams(lp);
     }
 
     /** Tombol X di pojok kanan atas panel; baris judul diberi ruang supaya tidak tertimpa. */
