@@ -71,8 +71,19 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           dir=app_mojo/build/outputs/apk/noruntime/debug
-          cp "$(ls $dir/*arm64-v8a*.apk | head -n1)" out/MojoExtended-arm64-v8a.apk
-          cp "$(ls $dir/*armeabi-v7a*.apk | head -n1)" out/MojoExtended-armeabi-v7a.apk
+          echo "APK yang dihasilkan build:"
+          find app_mojo/build/outputs -name '*.apk'
+          a64="$(find $dir -name '*arm64-v8a*.apk' | head -n1)"
+          a32="$(find $dir -name '*armeabi-v7a*.apk' | head -n1)"
+          if [ -z "$a64" ] || [ -z "$a32" ]; then
+            # tanpa split ABI, build hanya menghasilkan satu APK universal
+            single="$(find $dir -name '*.apk' | head -n1)"
+            if [ -z "$single" ]; then echo "Tidak ada APK sama sekali"; exit 1; fi
+            echo "Peringatan: APK per-ABI tidak ditemukan, memakai $single untuk keduanya"
+            a64="$single"; a32="$single"
+          fi
+          cp "$a64" out/MojoExtended-arm64-v8a.apk
+          cp "$a32" out/MojoExtended-armeabi-v7a.apk
           python3 - <<'PY'
           import hashlib, json, os
           repo = os.environ["REPO"]

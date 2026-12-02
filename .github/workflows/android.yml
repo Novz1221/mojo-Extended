@@ -64,8 +64,19 @@ jobs:
         run: |
           gradle :app_mojo:assembleNoruntimeDebug
           d=app_mojo/build/outputs/apk/noruntime/debug
-          mv "$(ls $d/*arm64-v8a*.apk | head -n1)" out/app-debug-noruntime-arm64-v8a.apk
-          mv "$(ls $d/*armeabi-v7a*.apk | head -n1)" out/app-debug-noruntime-armeabi-v7a.apk
+          echo "APK yang dihasilkan build:"
+          find app_mojo/build/outputs -name '*.apk'
+          a64="$(find $d -name '*arm64-v8a*.apk' | head -n1)"
+          a32="$(find $d -name '*armeabi-v7a*.apk' | head -n1)"
+          if [ -z "$a64" ] || [ -z "$a32" ]; then
+            # tanpa split ABI, build hanya menghasilkan satu APK universal
+            single="$(find $d -name '*.apk' | head -n1)"
+            if [ -z "$single" ]; then echo "Tidak ada APK sama sekali"; exit 1; fi
+            echo "Peringatan: APK per-ABI tidak ditemukan, memakai $single untuk keduanya"
+            a64="$single"; a32="$single"
+          fi
+          cp "$a64" out/app-debug-noruntime-arm64-v8a.apk
+          cp "$a32" out/app-debug-noruntime-armeabi-v7a.apk
       - name: Build Nightly Release .apk
         if: github.repository_owner == 'MojoLauncher' && github.ref_name == 'v3_openjdk'
         run: |
@@ -76,6 +87,7 @@ jobs:
         with:
           name: debug-apks
           path: out/*.apk
+          retention-days: 3
 
       - name: Release Nightly APK
         if: github.repository_owner == 'MojoLauncher' && github.ref_name == 'v3_openjdk'
