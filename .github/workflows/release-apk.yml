@@ -1,0 +1,107 @@
+name: Release APK (arm64 + arm32)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Version name, for example 1.0.1"
+        required: true
+      changelog:
+        description: "Changelog (optional, use \\n for a new line). Empty = use changelog.txt in the repo"
+        required: false
+        default: ""
+
+jobs:
+  release:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v3
+        with:
+          submodules: true
+
+      - name: Get LTW
+        uses: dawidd6/action-download-artifact@v6
+        continue-on-error: true
+        with:
+          repo: MojoLauncher/LTW
+          workflow: android.yml
+          workflow_conclusion: success
+          name: output-aar
+          path: app_mojo/libs
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.5"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v3
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      # Debug signing key is the same on every build, so updates install over older versions
+      - name: Build arm64 and arm32 APKs
+        env:
+          MOJO_VERSION_NAME: ${{ inputs.version_name }}
+        run: gradle :app_mojo:assembleFullDebug
+
+      - name: Prepare changelog
+        env:
+          INPUT_CHANGELOG: ${{ inputs.changelog }}
+        run: |
+          mkdir -p out
+          if [ -n "$INPUT_CHANGELOG" ]; then
+            printf '%b\n' "$INPUT_CHANGELOG" > out/changelog.txt
+          elif [ -f changelog.txt ]; then
+            cp changelog.txt out/changelog.txt
+          else
+            : > out/changelog.txt
+          fi
+          cat out/changelog.txt
+
+      - name: Collect APKs and write update.json
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          REPO: ${{ github.repository }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          dir=app_mojo/build/outputs/apk/full/debug
+          cp "$(ls $dir/*arm64-v8a*.apk | head -n1)" out/MojoExtended-arm64-v8a.apk
+          cp "$(ls $dir/*armeabi-v7a*.apk | head -n1)" out/MojoExtended-armeabi-v7a.apk
+          python3 - <<'PY'
+          import hashlib, json, os
+          repo = os.environ["REPO"]
+          base = f"https://github.com/{repo}/releases/latest/download"
+          def sha(path):
+              return hashlib.sha256(open(path, "rb").read()).hexdigest()
+          info = {
+              "versionCode": int(os.environ["RUN_NUMBER"]),
+              "versionName": os.environ["VERSION_NAME"],
+              "changelog": open("out/changelog.txt", encoding="utf-8").read().strip(),
+              "apkUrl_arm64-v8a": f"{base}/MojoExtended-arm64-v8a.apk",
+              "sha256_arm64-v8a": sha("out/MojoExtended-arm64-v8a.apk"),
+              "apkUrl_armeabi-v7a": f"{base}/MojoExtended-armeabi-v7a.apk",
+              "sha256_armeabi-v7a": sha("out/MojoExtended-armeabi-v7a.apk"),
+              "url": f"https://github.com/{repo}/releases/latest",
+          }
+          json.dump(info, open("out/update.json", "w"), indent=2)
+          PY
+          cat out/update.json
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Mojo Extended ${{ inputs.version_name }}
+          tag_name: build-${{ github.run_number }}
+          body_path: out/changelog.txt
+          prerelease: false
+          make_latest: true
+          files: |
+            out/MojoExtended-arm64-v8a.apk
+            out/MojoExtended-armeabi-v7a.apk
+            out/update.json

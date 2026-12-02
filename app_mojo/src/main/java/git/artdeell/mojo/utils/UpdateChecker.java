@@ -36,7 +36,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Checks a small JSON file for a newer launcher build, then downloads and installs it from inside the app.
  * Expected JSON: {"versionCode": 123, "versionName": "1.2.3", "changelog": "...",
- * "apkUrl": "https://.../app.apk", "sha256": "optional hex digest", "url": "https://... (fallback page)"}
+ * "apkUrl_arm64-v8a": "https://.../arm64.apk", "apkUrl_armeabi-v7a": "https://.../arm32.apk",
+ * "sha256_arm64-v8a": "optional", "sha256_armeabi-v7a": "optional",
+ * "apkUrl": "single APK fallback", "sha256": "optional", "url": "https://... (fallback page)"}
  */
 public final class UpdateChecker {
     private static final String TAG = "UpdateChecker";
@@ -112,14 +114,27 @@ public final class UpdateChecker {
     }
 
     private static void startUpdate(Activity activity, JSONObject info) {
-        String apkUrl = info.optString("apkUrl", "");
+        String apkUrl = "";
+        String sha256 = "";
+        // Prefer the build for the CPU architecture of this device: apkUrl_arm64-v8a, apkUrl_armeabi-v7a
+        for (String abi : Build.SUPPORTED_ABIS) {
+            if (info.has("apkUrl_" + abi)) {
+                apkUrl = info.optString("apkUrl_" + abi, "");
+                sha256 = info.optString("sha256_" + abi, "");
+                break;
+            }
+        }
+        if (apkUrl.isEmpty()) {
+            apkUrl = info.optString("apkUrl", "");
+            sha256 = info.optString("sha256", "");
+        }
         // Only https links are accepted from the JSON file
         if (!apkUrl.startsWith("https://")) {
             openPage(activity, info.optString("url", ""));
             return;
         }
         if (!ensureInstallPermission(activity)) return;
-        downloadAndInstall(activity, apkUrl, info.optString("sha256", ""));
+        downloadAndInstall(activity, apkUrl, sha256);
     }
 
     /** Android 8+ needs the per-app "install unknown apps" permission. */

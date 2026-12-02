@@ -1,0 +1,66 @@
+diff -ruN a/.github/workflows/release-apk.yml b/.github/workflows/release-apk.yml
+--- a/.github/workflows/release-apk.yml	2026-12-02 12:59:50.003504808 +0700
++++ b/.github/workflows/release-apk.yml	2026-12-02 12:59:50.345879906 +0700
+@@ -7,7 +7,7 @@
+         description: "Version name, for example 1.0.1"
+         required: true
+       changelog:
+-        description: "Short changelog shown in the update dialog"
++        description: "Changelog (optional, use \\n for a new line). Empty = use changelog.txt in the repo"
+         required: false
+         default: ""
+ 
+@@ -48,14 +48,26 @@
+       - name: Build arm64 and arm32 APKs
+         run: gradle :app_mojo:assembleFullDebug
+ 
++      - name: Prepare changelog
++        env:
++          INPUT_CHANGELOG: ${{ inputs.changelog }}
++        run: |
++          mkdir -p out
++          if [ -n "$INPUT_CHANGELOG" ]; then
++            printf '%b\n' "$INPUT_CHANGELOG" > out/changelog.txt
++          elif [ -f changelog.txt ]; then
++            cp changelog.txt out/changelog.txt
++          else
++            : > out/changelog.txt
++          fi
++          cat out/changelog.txt
++
+       - name: Collect APKs and write update.json
+         env:
+           VERSION_NAME: ${{ inputs.version_name }}
+-          CHANGELOG: ${{ inputs.changelog }}
+           REPO: ${{ github.repository }}
+           RUN_NUMBER: ${{ github.run_number }}
+         run: |
+-          mkdir out
+           dir=app_mojo/build/outputs/apk/full/debug
+           cp "$(ls $dir/*arm64-v8a*.apk | head -n1)" out/MojoExtended-arm64-v8a.apk
+           cp "$(ls $dir/*armeabi-v7a*.apk | head -n1)" out/MojoExtended-armeabi-v7a.apk
+@@ -68,7 +80,7 @@
+           info = {
+               "versionCode": int(os.environ["RUN_NUMBER"]),
+               "versionName": os.environ["VERSION_NAME"],
+-              "changelog": os.environ["CHANGELOG"],
++              "changelog": open("out/changelog.txt", encoding="utf-8").read().strip(),
+               "apkUrl_arm64-v8a": f"{base}/MojoExtended-arm64-v8a.apk",
+               "sha256_arm64-v8a": sha("out/MojoExtended-arm64-v8a.apk"),
+               "apkUrl_armeabi-v7a": f"{base}/MojoExtended-armeabi-v7a.apk",
+@@ -84,7 +96,7 @@
+         with:
+           name: Mojo Extended ${{ inputs.version_name }}
+           tag_name: build-${{ github.run_number }}
+-          body: ${{ inputs.changelog }}
++          body_path: out/changelog.txt
+           prerelease: false
+           make_latest: true
+           files: |
+diff -ruN a/changelog.txt b/changelog.txt
+--- a/changelog.txt	1970-01-01 07:00:00.000000000 +0700
++++ b/changelog.txt	2026-12-02 12:59:50.351153470 +0700
+@@ -0,0 +1,3 @@
++- Tambah dukungan renderer plugin
++- Tambah update launcher otomatis
++- Perbaikan bug kecil

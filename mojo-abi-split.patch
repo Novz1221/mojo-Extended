@@ -1,0 +1,161 @@
+diff -ruN a/.github/workflows/release-apk.yml b/.github/workflows/release-apk.yml
+--- a/.github/workflows/release-apk.yml	1970-01-01 07:00:00.000000000 +0700
++++ b/.github/workflows/release-apk.yml	2026-12-02 12:43:20.375275973 +0700
+@@ -0,0 +1,93 @@
++name: Release APK (arm64 + arm32)
++
++on:
++  workflow_dispatch:
++    inputs:
++      version_name:
++        description: "Version name, for example 1.0.1"
++        required: true
++      changelog:
++        description: "Short changelog shown in the update dialog"
++        required: false
++        default: ""
++
++jobs:
++  release:
++    runs-on: ubuntu-22.04
++    permissions:
++      contents: write
++    env:
++      CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
++    steps:
++      - name: Checkout
++        uses: actions/checkout@v3
++        with:
++          submodules: true
++
++      - name: Get LTW
++        uses: dawidd6/action-download-artifact@v6
++        continue-on-error: true
++        with:
++          repo: MojoLauncher/LTW
++          workflow: android.yml
++          workflow_conclusion: success
++          name: output-aar
++          path: app_mojo/libs
++
++      - uses: gradle/actions/setup-gradle@v4
++        with:
++          gradle-version: "8.14.5"
++
++      - name: Set up JDK 17
++        uses: actions/setup-java@v3
++        with:
++          distribution: 'temurin'
++          java-version: '17'
++
++      # Debug signing key is the same on every build, so updates install over older versions
++      - name: Build arm64 and arm32 APKs
++        run: gradle :app_mojo:assembleFullDebug
++
++      - name: Collect APKs and write update.json
++        env:
++          VERSION_NAME: ${{ inputs.version_name }}
++          CHANGELOG: ${{ inputs.changelog }}
++          REPO: ${{ github.repository }}
++          RUN_NUMBER: ${{ github.run_number }}
++        run: |
++          mkdir out
++          dir=app_mojo/build/outputs/apk/full/debug
++          cp "$(ls $dir/*arm64-v8a*.apk | head -n1)" out/MojoExtended-arm64-v8a.apk
++          cp "$(ls $dir/*armeabi-v7a*.apk | head -n1)" out/MojoExtended-armeabi-v7a.apk
++          python3 - <<'PY'
++          import hashlib, json, os
++          repo = os.environ["REPO"]
++          base = f"https://github.com/{repo}/releases/latest/download"
++          def sha(path):
++              return hashlib.sha256(open(path, "rb").read()).hexdigest()
++          info = {
++              "versionCode": int(os.environ["RUN_NUMBER"]),
++              "versionName": os.environ["VERSION_NAME"],
++              "changelog": os.environ["CHANGELOG"],
++              "apkUrl_arm64-v8a": f"{base}/MojoExtended-arm64-v8a.apk",
++              "sha256_arm64-v8a": sha("out/MojoExtended-arm64-v8a.apk"),
++              "apkUrl_armeabi-v7a": f"{base}/MojoExtended-armeabi-v7a.apk",
++              "sha256_armeabi-v7a": sha("out/MojoExtended-armeabi-v7a.apk"),
++              "url": f"https://github.com/{repo}/releases/latest",
++          }
++          json.dump(info, open("out/update.json", "w"), indent=2)
++          PY
++          cat out/update.json
++
++      - name: Publish release
++        uses: softprops/action-gh-release@v2
++        with:
++          name: Mojo Extended ${{ inputs.version_name }}
++          tag_name: build-${{ github.run_number }}
++          body: ${{ inputs.changelog }}
++          prerelease: false
++          make_latest: true
++          files: |
++            out/MojoExtended-arm64-v8a.apk
++            out/MojoExtended-armeabi-v7a.apk
++            out/update.json
+diff -ruN a/app_mojo/build.gradle b/app_mojo/build.gradle
+--- a/app_mojo/build.gradle	2026-12-02 12:43:20.078794385 +0700
++++ b/app_mojo/build.gradle	2026-12-02 12:43:20.365253891 +0700
+@@ -163,6 +163,16 @@
+         }
+     }
+ 
++    // One APK per CPU architecture (64-bit and 32-bit ARM), no universal APK
++    splits {
++        abi {
++            enable true
++            reset()
++            include "arm64-v8a", "armeabi-v7a"
++            universalApk false
++        }
++    }
++
+     packagingOptions {
+         jniLibs {
+             useLegacyPackaging = true
+diff -ruN a/app_mojo/src/main/java/git/artdeell/mojo/utils/UpdateChecker.java b/app_mojo/src/main/java/git/artdeell/mojo/utils/UpdateChecker.java
+--- a/app_mojo/src/main/java/git/artdeell/mojo/utils/UpdateChecker.java	2026-12-02 12:43:20.167950631 +0700
++++ b/app_mojo/src/main/java/git/artdeell/mojo/utils/UpdateChecker.java	2026-12-02 12:43:20.368155362 +0700
+@@ -36,7 +36,9 @@
+ /**
+  * Checks a small JSON file for a newer launcher build, then downloads and installs it from inside the app.
+  * Expected JSON: {"versionCode": 123, "versionName": "1.2.3", "changelog": "...",
+- * "apkUrl": "https://.../app.apk", "sha256": "optional hex digest", "url": "https://... (fallback page)"}
++ * "apkUrl_arm64-v8a": "https://.../arm64.apk", "apkUrl_armeabi-v7a": "https://.../arm32.apk",
++ * "sha256_arm64-v8a": "optional", "sha256_armeabi-v7a": "optional",
++ * "apkUrl": "single APK fallback", "sha256": "optional", "url": "https://... (fallback page)"}
+  */
+ public final class UpdateChecker {
+     private static final String TAG = "UpdateChecker";
+@@ -112,14 +114,27 @@
+     }
+ 
+     private static void startUpdate(Activity activity, JSONObject info) {
+-        String apkUrl = info.optString("apkUrl", "");
++        String apkUrl = "";
++        String sha256 = "";
++        // Prefer the build for the CPU architecture of this device: apkUrl_arm64-v8a, apkUrl_armeabi-v7a
++        for (String abi : Build.SUPPORTED_ABIS) {
++            if (info.has("apkUrl_" + abi)) {
++                apkUrl = info.optString("apkUrl_" + abi, "");
++                sha256 = info.optString("sha256_" + abi, "");
++                break;
++            }
++        }
++        if (apkUrl.isEmpty()) {
++            apkUrl = info.optString("apkUrl", "");
++            sha256 = info.optString("sha256", "");
++        }
+         // Only https links are accepted from the JSON file
+         if (!apkUrl.startsWith("https://")) {
+             openPage(activity, info.optString("url", ""));
+             return;
+         }
+         if (!ensureInstallPermission(activity)) return;
+-        downloadAndInstall(activity, apkUrl, info.optString("sha256", ""));
++        downloadAndInstall(activity, apkUrl, sha256);
+     }
+ 
+     /** Android 8+ needs the per-app "install unknown apps" permission. */

@@ -1,0 +1,6 @@
+- Tambah dukungan renderer plugin
+- Tambah update launcher otomatis
+- Penambahan Menu Downoad di ingame
+- update ui ScreenRecording
+- Penambahan Support All render
+- Penambahan SFPEW compatibility layer untuk MobileGlues 
