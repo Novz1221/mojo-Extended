@@ -794,4 +794,14 @@
     <string name="pref_lyrics_summary">Tampilkan lagu yang sedang diputar (misalnya Spotify) di atas layar game, dengan lirik kata per kata. Ketuk pill lagu di game untuk menyalakan atau mematikan lirik.</string>
     <string name="pref_lyrics_access_title">Beri akses notifikasi untuk lirik</string>
     <string name="pref_lyrics_access_summary">Dibutuhkan agar launcher bisa membaca judul, artis, dan posisi lagu. Nyalakan untuk aplikasi ini di halaman yang terbuka.</string>
+    <string name="update_available_title">Pembaruan launcher tersedia</string>
+    <string name="update_available_message">Versi baru %1$s tersedia (sekarang %2$s).</string>
+    <string name="update_download">Update sekarang</string>
+    <string name="update_later">Update nanti</string>
+    <string name="update_skip">Abaikan update</string>
+    <string name="pref_check_update_title">Cek pembaruan launcher</string>
+    <string name="pref_check_update_summary">Beri tahu saat ada versi baru ketika launcher dibuka.</string>
+    <string name="update_downloading">Mengunduh pembaruan…</string>
+    <string name="update_failed">Gagal mengunduh atau memasang pembaruan.</string>
+    <string name="update_allow_install">Izinkan Mojo memasang aplikasi, lalu tekan Update sekarang lagi.</string>
 </resources>

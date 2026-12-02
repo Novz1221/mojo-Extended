@@ -211,6 +211,8 @@ public class LauncherActivity extends BaseActivity {
         mProgressLayout.observe(ProgressLayout.INSTANCE_INSTALL);
         mProgressLayout.observe(ProgressLayout.DATA_MIGRATION);
         mProgressLayout.observe(ProgressLayout.EXPORT_MODPACK);
+
+        git.artdeell.mojo.utils.UpdateChecker.check(this, false);
     }
 
     @Override
