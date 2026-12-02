@@ -72,7 +72,7 @@ import git.artdeell.mojo.utils.M3Dialog;
  * overlay hanya mengirim perintah dan menerima status lewat broadcast.
  */
 public class SocialOverlay {
-    private static final int PAGE_NONE = 0, PAGE_FRIENDS = 1, PAGE_VOICE = 2, PAGE_CHAT = 3, PAGE_SETTINGS = 4, PAGE_REQUESTS = 5, PAGE_REC = 6, PAGE_DL = 7, PAGE_MUSIC = 8;
+    private static final int PAGE_NONE = 0, PAGE_FRIENDS = 1, PAGE_VOICE = 2, PAGE_CHAT = 3, PAGE_SETTINGS = 4, PAGE_REQUESTS = 5, PAGE_REC = 6, PAGE_DL = 7;
     private static final int MAX_VOICE = 6;
     private static final long POLL_MS = 3000, COOLDOWN_MS = 3000, VOICE_STALE_MS = 90000;
     private static final int REQ_MIC = 7712;
@@ -93,7 +93,7 @@ public class SocialOverlay {
     private final LinearLayout toolbar;
     private final LinearLayout strip;
     private final FrameLayout panel;
-    private final ImageView[] toolButtons = new ImageView[6];
+    private final ImageView[] toolButtons = new ImageView[5];
     private final SharedPreferences notifPrefs;
     private ImageView bellBtn, closeBtn;
 
@@ -229,18 +229,6 @@ public class SocialOverlay {
         LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(dp(44), dp(44));
         dlLp.topMargin = dp(5);
         toolbar.addView(dlBtn, dlLp);
-        // tombol Music, di atas tombol mute notifikasi
-        ImageView musicBtn = new ImageView(activity);
-        musicBtn.setImageResource(R.drawable.ic_music_note);
-        musicBtn.setColorFilter(0xFFFFFFFF);
-        musicBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
-        musicBtn.setBackground(bg(C_TOOL_BTN, 10));
-        musicBtn.setClickable(true);
-        musicBtn.setOnClickListener(v -> togglePage(PAGE_MUSIC));
-        toolButtons[5] = musicBtn;
-        LinearLayout.LayoutParams musicLp = new LinearLayout.LayoutParams(dp(44), dp(44));
-        musicLp.topMargin = dp(5);
-        toolbar.addView(musicBtn, musicLp);
         bellBtn = new ImageView(activity);
         bellBtn.setImageResource(notifOn() ? R.drawable.ic_social_bell : R.drawable.ic_social_bell_off);
         bellBtn.setColorFilter(0xFFFFFFFF);
@@ -786,16 +774,6 @@ public class SocialOverlay {
             positionStrip();
             return;
         }
-        if (p == PAGE_MUSIC) {
-            // menu Music: tidak butuh login sosial
-            View mv = new MusicPanel(act, font).view();
-            panel.addView(mv, new FrameLayout.LayoutParams(-1, -1));
-            addPanelClose(mv);
-            if (wasOpen) fadeIn(mv);
-            highlight();
-            positionStrip();
-            return;
-        }
         if (!client.isLoggedIn()) {
             LinearLayout c = column();
             c.addView(label("SOSIAL", 26, C_TITLE));
@@ -851,7 +829,7 @@ public class SocialOverlay {
 
     private void highlight() {
         if (closeBtn != null) closeBtn.setVisibility(page != PAGE_NONE ? View.VISIBLE : View.GONE);
-        int active = page == PAGE_FRIENDS || page == PAGE_REQUESTS ? 0 : page == PAGE_VOICE || page == PAGE_SETTINGS ? 1 : page == PAGE_CHAT ? 2 : page == PAGE_REC ? 3 : page == PAGE_DL ? 4 : page == PAGE_MUSIC ? 5 : -1;
+        int active = page == PAGE_FRIENDS || page == PAGE_REQUESTS ? 0 : page == PAGE_VOICE || page == PAGE_SETTINGS ? 1 : page == PAGE_CHAT ? 2 : page == PAGE_REC ? 3 : page == PAGE_DL ? 4 : -1;
         for (int i = 0; i < toolButtons.length; i++) toolButtons[i].setBackground(bg(i == active ? C_TOOL_ON : C_TOOL_BTN, 10));
     }
 
