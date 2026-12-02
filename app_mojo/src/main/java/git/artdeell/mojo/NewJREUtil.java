@@ -157,8 +157,11 @@ public class NewJREUtil {
         Instance instance = Instances.loadSelectedInstance();
         String profileRuntime = Tools.getSelectedRuntime(instance);
         Runtime runtime = MultiRTUtils.read(profileRuntime);
-        // Partly trust the user with his own selection, if the game can even try to run in this case
-        if (runtime.javaVersion >= gameRequiredVersion) {
+        // Trust the runtime picked for this instance. The global default (the first runtime ever installed) is trusted only
+        // when it matches the game exactly, otherwise a newer default would block downloading the runtime the game needs
+        boolean explicitChoice = instance != null && instance.selectedRuntime != null
+                && MultiRTUtils.forceReread(instance.selectedRuntime).versionString != null;
+        if (runtime.javaVersion >= gameRequiredVersion && (explicitChoice || runtime.javaVersion == gameRequiredVersion)) {
             // Check whether the selection is an internal runtime
             InternalRuntime internalRuntime = getInternalRuntime(runtime);
             // If it is, check if updates are available from the APK file
