@@ -62,7 +62,6 @@ import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
@@ -656,43 +655,6 @@ public class DownloadFragment extends Fragment {
         return mModpackApi;
     }
 
-    /** {versi game, loader} yang dipilih (ketikan pengguna atau instance terpilih). Jalankan di thread latar. */
-    private String[] currentTarget() {
-        Instance instance = Instances.loadSelectedInstance();
-        String instanceVersion = instance == null ? null : detectGameVersion(instance.versionId);
-        String instanceLoader = instance == null ? null : detectLoader(instance.versionId);
-        String typed = mTypedVersion;
-        if (typed != null && !typed.isEmpty()) {
-            return new String[]{typed, typed.equals(instanceVersion) ? instanceLoader : null};
-        }
-        return new String[]{instanceVersion, instanceLoader};
-    }
-
-    /** Versi game dan loader untuk mencari dependensi, disesuaikan dengan file yang dipilih. */
-    private String[] dependencyTarget(ContentApi.FileVersion file) {
-        String[] wanted = currentTarget();
-        String gameVersion = wanted[0];
-        if (gameVersion == null || gameVersion.isEmpty() || !file.gameVersions.contains(gameVersion)) {
-            gameVersion = file.gameVersions.isEmpty() ? null : file.gameVersions.get(file.gameVersions.size() - 1);
-        }
-        String loader = wanted[1] == null ? null : wanted[1].toLowerCase(Locale.ROOT);
-        if (loader == null || !file.loaders.contains(loader)) {
-            loader = null;
-            for (String candidate : file.loaders) {
-                if (candidate.equals("fabric") || candidate.equals("forge") || candidate.equals("quilt")
-                        || candidate.equals("neoforge")) {
-                    loader = candidate;
-                    break;
-                }
-            }
-        }
-        return new String[]{gameVersion, loader};
-    }
-
-    private static boolean alreadyInstalled(File dir, String fileName) {
-        return git.artdeell.mojo.contentbrowser.ModFiles.alreadyInstalled(dir, fileName);
-    }
-
     private void setupVersionPanel(View view) {
         mVersionBackCallback = new OnBackPressedCallback(false) {
             @Override
@@ -704,7 +666,14 @@ public class DownloadFragment extends Fragment {
         mVersionPanel = new ContentVersionPanel(this, view.findViewById(R.id.panel_versions), new ContentVersionPanel.Host() {
             @Override
             public String[] preferredTarget() {
-                return currentTarget();
+                Instance instance = Instances.loadSelectedInstance();
+                String instanceVersion = instance == null ? null : detectGameVersion(instance.versionId);
+                String instanceLoader = instance == null ? null : detectLoader(instance.versionId);
+                String typed = mTypedVersion;
+                if (typed != null && !typed.isEmpty()) {
+                    return new String[]{typed, typed.equals(instanceVersion) ? instanceLoader : null};
+                }
+                return new String[]{instanceVersion, instanceLoader};
             }
 
             @Override
@@ -792,73 +761,32 @@ public class DownloadFragment extends Fragment {
         Context context = requireContext();
         if (!ProgressLayout.ensureNoOngoingTasks(context)) return;
         ProgressLayout.setProgress(ProgressLayout.INSTALL_MODPACK, 0, R.string.m3_downloading, item.title);
-        final String curseforgeKey = context.getString(R.string.curseforge_api_key);
         MojoApplication.sExecutorService.execute(() -> {
             try {
+                String fileName = file.fileName == null || file.fileName.isEmpty() ? item.id + ".jar" : file.fileName;
+                fileName = FileUtils.escapeFileName(fileName);
                 boolean isWorld = ContentApi.TYPE_SAVES.equals(item.type);
-                downloadOne(item, file, destinationDir, isWorld);
-
-                // mod: pasang juga dependensi wajibnya secara otomatis
-                int installedDeps = 0;
-                List<String> failed = new ArrayList<>();
-                if (ContentApi.TYPE_MOD.equals(item.type) && !file.dependencies.isEmpty()) {
-                    ProgressLayout.setProgress(ProgressLayout.INSTALL_MODPACK, 0, R.string.m3_checking_deps, item.title);
-                    String[] target = dependencyTarget(file);
-                    List<ContentApi.ResolvedDependency> deps;
+                File target = isWorld ? new File(Tools.DIR_CACHE, fileName) : new File(destinationDir, fileName);
+                DownloadUtils.downloadFileMonitored(file.url, target, null, (current, max) -> {
+                    int percent = max > 0 ? (int) ((current * 100L) / max) : 0;
+                    ProgressLayout.setProgress(ProgressLayout.INSTALL_MODPACK, percent, R.string.m3_downloading, item.title);
+                });
+                if (isWorld) {
                     try {
-                        deps = ContentApi.resolveDependencies(curseforgeKey, item, file, target[0], target[1]);
-                    } catch (RuntimeException e) {
-                        deps = Collections.emptyList();
-                    }
-                    for (ContentApi.ResolvedDependency dep : deps) {
-                        String name = dep.file.fileName == null || dep.file.fileName.isEmpty()
-                                ? dep.item.id + ".jar" : FileUtils.escapeFileName(dep.file.fileName);
-                        if (alreadyInstalled(destinationDir, name)) continue; // sudah terpasang
-                        try {
-                            downloadOne(dep.item, dep.file, destinationDir, false);
-                            installedDeps++;
-                        } catch (IOException e) {
-                            failed.add(dep.item.title);
-                        }
+                        extractZip(target, destinationDir);
+                    } finally {
+                        //noinspection ResultOfMethodCallIgnored
+                        target.delete();
                     }
                 }
-
-                final int depCount = installedDeps;
-                final List<String> depFailed = failed;
-                Tools.runOnUiThread(() -> {
-                    StringBuilder message = new StringBuilder(
-                            context.getString(R.string.m3_installed_to, folderFor(item.type)));
-                    if (depCount > 0) message.append('\n').append(context.getString(R.string.m3_deps_installed, depCount));
-                    if (!depFailed.isEmpty()) {
-                        message.append('\n').append(context.getString(R.string.m3_deps_failed, android.text.TextUtils.join(", ", depFailed)));
-                    }
-                    Toast.makeText(context, message, Toast.LENGTH_LONG).show();
-                });
+                Tools.runOnUiThread(() -> Toast.makeText(context,
+                        context.getString(R.string.m3_installed_to, folderFor(item.type)), Toast.LENGTH_LONG).show());
             } catch (IOException e) {
                 Tools.showErrorRemote(e);
             } finally {
                 ProgressLayout.clearProgress(ProgressLayout.INSTALL_MODPACK);
             }
         });
-    }
-
-    /** Unduh satu file (berjalan di thread latar). Dunia (saves) diekstrak ke folder tujuan. */
-    private void downloadOne(ContentApi.Item item, ContentApi.FileVersion file, File destinationDir, boolean isWorld) throws IOException {
-        String fileName = file.fileName == null || file.fileName.isEmpty() ? item.id + ".jar" : file.fileName;
-        fileName = FileUtils.escapeFileName(fileName);
-        File target = isWorld ? new File(Tools.DIR_CACHE, fileName) : new File(destinationDir, fileName);
-        DownloadUtils.downloadFileMonitored(file.url, target, null, (current, max) -> {
-            int percent = max > 0 ? (int) ((current * 100L) / max) : 0;
-            ProgressLayout.setProgress(ProgressLayout.INSTALL_MODPACK, percent, R.string.m3_downloading, item.title);
-        });
-        if (isWorld) {
-            try {
-                extractZip(target, destinationDir);
-            } finally {
-                //noinspection ResultOfMethodCallIgnored
-                target.delete();
-            }
-        }
     }
 
     private static void extractZip(File zip, File destinationDir) throws IOException {

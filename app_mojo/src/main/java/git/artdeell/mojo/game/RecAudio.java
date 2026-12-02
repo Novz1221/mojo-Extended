@@ -35,14 +35,12 @@ final class RecAudio implements Runnable {
     }
 
     @SuppressLint("MissingPermission")
-    static RecAudio make(ScreenRecorder owner, MediaProjection proj, int mode) throws Exception {
+    static RecAudio make(ScreenRecorder owner, MediaProjection proj, boolean gameOnly) throws Exception {
         AudioPlaybackCaptureConfiguration.Builder cfg = new AudioPlaybackCaptureConfiguration.Builder(proj)
                 .addMatchingUsage(android.media.AudioAttributes.USAGE_MEDIA)
                 .addMatchingUsage(android.media.AudioAttributes.USAGE_GAME)
                 .addMatchingUsage(android.media.AudioAttributes.USAGE_UNKNOWN);
-        // GAME: hanya suara aplikasi ini. MUSIC: semua kecuali aplikasi ini. GAME + MUSIC: semuanya.
-        if (mode == ScreenRecorder.AUD_GAME) cfg.addMatchingUid(Process.myUid());
-        else if (mode == ScreenRecorder.AUD_MUSIC) cfg.excludeUid(Process.myUid());
+        if (gameOnly) cfg.addMatchingUid(Process.myUid());
         AudioFormat fmt = new AudioFormat.Builder()
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                 .setSampleRate(RATE)

@@ -136,7 +136,7 @@ public final class LocalSkinServer {
     }
 
     private String metadata() {
-        return "{\"meta\":{\"serverName\":\"MJ Extended\",\"implementationName\":\"MJ-Extended\","
+        return "{\"meta\":{\"serverName\":\"Mojo local skins\",\"implementationName\":\"mojo-local-skin\","
                 + "\"implementationVersion\":\"1\"},\"skinDomains\":[\"127.0.0.1\"]}";
     }
 

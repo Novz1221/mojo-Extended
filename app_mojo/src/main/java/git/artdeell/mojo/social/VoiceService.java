@@ -298,52 +298,37 @@ public class VoiceService extends Service {
 
     // ---- presence Firebase (REST), tanpa SocialClient ----
 
-    private final java.util.concurrent.atomic.AtomicBoolean mPresenceBusy = new java.util.concurrent.atomic.AtomicBoolean(false);
-
     private void putPresence() {
-        // sinyal buruk: kalau kiriman sebelumnya belum selesai, lewati (jangan menumpuk antrean)
-        if (!mPresenceBusy.compareAndSet(false, true)) return;
         net("PUT", mDbUrl, "voice/" + mRoom + "/m/" + mKey,
-                "{\"t\":{\".sv\":\"timestamp\"},\"x\":" + mMuted + "}", mPresenceBusy);
+                "{\"t\":{\".sv\":\"timestamp\"},\"x\":" + mMuted + "}");
     }
 
     private void deletePresence(String room, String key, String dbUrl) {
-        net("DELETE", dbUrl, "voice/" + room + "/m/" + key, null, null);
+        net("DELETE", dbUrl, "voice/" + room + "/m/" + key, null);
     }
 
-    private void net(final String method, final String base, final String path, final String body,
-                     final java.util.concurrent.atomic.AtomicBoolean busy) {
-        if (base == null || !base.startsWith("https://")) {
-            if (busy != null) busy.set(false);
-            return;
-        }
-        try {
-            if (mNet == null || mNet.isShutdown()) mNet = Executors.newSingleThreadExecutor();
-            mNet.execute(() -> {
-                HttpURLConnection c = null;
-                try {
-                    c = (HttpURLConnection) new URL(base + "/" + path + ".json").openConnection();
-                    c.setConnectTimeout(6000);
-                    c.setReadTimeout(8000);
-                    c.setRequestMethod(method);
-                    if (body != null) {
-                        c.setDoOutput(true);
-                        c.setRequestProperty("Content-Type", "application/json");
-                        try (OutputStream os = c.getOutputStream()) {
-                            os.write(body.getBytes(StandardCharsets.UTF_8));
-                        }
+    private void net(final String method, final String base, final String path, final String body) {
+        if (base == null || !base.startsWith("https://")) return;
+        if (mNet == null || mNet.isShutdown()) mNet = Executors.newSingleThreadExecutor();
+        mNet.execute(() -> {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(base + "/" + path + ".json").openConnection();
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(10000);
+                c.setRequestMethod(method);
+                if (body != null) {
+                    c.setDoOutput(true);
+                    c.setRequestProperty("Content-Type", "application/json");
+                    try (OutputStream os = c.getOutputStream()) {
+                        os.write(body.getBytes(StandardCharsets.UTF_8));
                     }
-                    c.getResponseCode();
-                } catch (Throwable ignored) {
-                } finally {
-                    try {
-                        if (c != null) c.disconnect();
-                    } catch (Throwable ignored) { }
-                    if (busy != null) busy.set(false);
                 }
-            });
-        } catch (Throwable t) {
-            if (busy != null) busy.set(false);
-        }
+                c.getResponseCode();
+            } catch (Exception ignored) {
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        });
     }
 }

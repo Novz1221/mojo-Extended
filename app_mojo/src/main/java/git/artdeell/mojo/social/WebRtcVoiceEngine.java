@@ -429,10 +429,7 @@ public class WebRtcVoiceEngine implements VoiceEngine {
             public void onSignalingChange(PeerConnection.SignalingState s) { }
 
             public void onIceConnectionChange(PeerConnection.IceConnectionState s) {
-                Handler hh = mH;
-                if (hh == null) return;
-                hh.post(() -> {
-                    try {
+                mH.post(() -> {
                     if (mLeft || mPeers.get(uid) != p) return;
                     boolean ok = s == PeerConnection.IceConnectionState.CONNECTED
                             || s == PeerConnection.IceConnectionState.COMPLETED;
@@ -447,7 +444,6 @@ public class WebRtcVoiceEngine implements VoiceEngine {
                         mCooldown.put(uid, SystemClockMs());
                     }
                     emitRemote();
-                    } catch (Throwable ignored) { }
                 });
             }
 
@@ -460,7 +456,7 @@ public class WebRtcVoiceEngine implements VoiceEngine {
                     JSONObject o = sig("ice", sid, c.sdp);
                     o.put("m", c.sdpMid).put("i", c.sdpMLineIndex);
                     send(uid, o);
-                } catch (Throwable ignored) { }
+                } catch (Exception ignored) { }
             }
 
             public void onIceCandidatesRemoved(IceCandidate[] c) { }
@@ -584,12 +580,10 @@ public class WebRtcVoiceEngine implements VoiceEngine {
             String line;
             while ((line = br.readLine()) != null) sb.append(line);
             return sb.toString().trim();
-        } catch (Throwable e) {
+        } catch (Exception e) {
             return null;
         } finally {
-            try {
-                if (c != null) c.disconnect();
-            } catch (Throwable ignored) { }
+            if (c != null) c.disconnect();
         }
     }
 
@@ -611,11 +605,9 @@ public class WebRtcVoiceEngine implements VoiceEngine {
                         }
                     }
                     c.getResponseCode();
-                } catch (Throwable ignored) {
+                } catch (Exception ignored) {
                 } finally {
-                    try {
-                        if (c != null) c.disconnect();
-                    } catch (Throwable ignored) { }
+                    if (c != null) c.disconnect();
                 }
             });
         } catch (RuntimeException ignored) {

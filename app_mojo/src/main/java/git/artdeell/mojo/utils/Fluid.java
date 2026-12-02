@@ -17,14 +17,9 @@ import git.artdeell.mojo.R;
 public final class Fluid {
     private Fluid() {}
 
-    /** Mode Superlite: tanpa animasi. */
-    private static boolean off(View view) {
-        return view != null && Superlite.isOn(view.getContext());
-    }
-
     /** Springy press feedback on every clickable view below root (and root itself). */
     public static void pressAll(View root) {
-        if (root == null || off(root)) return;
+        if (root == null) return;
         if (root.isClickable() && root.getTag(R.id.fluid_pressed) == null && isPressTarget(root)) {
             root.setTag(R.id.fluid_pressed, Boolean.TRUE);
             root.setOnTouchListener(Fluid::onPressTouch);
@@ -62,10 +57,6 @@ public final class Fluid {
     /** Fade, slide up and spring into place after index * 60ms. */
     public static void enter(View view, int index) {
         if (view == null) return;
-        if (off(view)) {
-            settle(view);
-            return;
-        }
         float shift = 20f * view.getResources().getDisplayMetrics().density;
         view.animate().cancel();
         view.setAlpha(0f);
@@ -88,10 +79,6 @@ public final class Fluid {
 
     /** Entrance for list rows. */
     public static void itemIn(View view, int position) {
-        if (off(view)) {
-            settle(view);
-            return;
-        }
         float shift = 28f * view.getResources().getDisplayMetrics().density;
         view.animate().cancel();
         view.setAlpha(0f);
@@ -112,7 +99,7 @@ public final class Fluid {
 
     /** Quick springy pulse, used when something becomes selected. */
     public static void pop(View view) {
-        if (view == null || off(view)) return;
+        if (view == null) return;
         view.animate().cancel();
         view.setScaleX(0.78f);
         view.setScaleY(0.78f);
@@ -124,11 +111,6 @@ public final class Fluid {
     public static void fade(View view, boolean show) {
         if (view == null) return;
         view.animate().cancel();
-        if (off(view)) {
-            view.setAlpha(1f);
-            view.setVisibility(show ? View.VISIBLE : View.GONE);
-            return;
-        }
         if (show) {
             if (view.getVisibility() != View.VISIBLE) view.setAlpha(0f);
             view.setVisibility(View.VISIBLE);

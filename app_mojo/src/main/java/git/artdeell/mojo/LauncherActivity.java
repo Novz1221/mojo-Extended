@@ -78,8 +78,6 @@ public class LauncherActivity extends BaseActivity {
                     || f instanceof InstanceEditorFragment || f instanceof FileSelectorFragment
                     || f instanceof git.artdeell.mojo.social.SocialFragment;
             Fluid.fade(mHeaderBar, !ownHeader);
-            // progres: kiri bawah di menu utama, kanan atas di layar lain (tidak menimpa isi layar)
-            if (mProgressLayout != null) mProgressLayout.setDock(!(f instanceof MainMenuFragment));
         }
     };
 
@@ -176,7 +174,6 @@ public class LauncherActivity extends BaseActivity {
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(ContextCompat.getColor(this, R.color.m3_bg));
         bindViews();
-        git.artdeell.mojo.utils.LoadingScreenStyle.showSplash(this);
         mRequestPermissionLauncher = this.registerForActivityResult(
                 new ActivityResultContracts.RequestPermission(),
                 isAllowed -> {
@@ -211,9 +208,6 @@ public class LauncherActivity extends BaseActivity {
         mProgressLayout.observe(ProgressLayout.DOWNLOAD_VERSION_LIST);
         mProgressLayout.observe(ProgressLayout.INSTANCE_INSTALL);
         mProgressLayout.observe(ProgressLayout.DATA_MIGRATION);
-        mProgressLayout.observe(ProgressLayout.EXPORT_MODPACK);
-
-        git.artdeell.mojo.utils.UpdateChecker.check(this, false);
     }
 
     @Override
@@ -233,13 +227,6 @@ public class LauncherActivity extends BaseActivity {
     protected void onStart() {
         super.onStart();
         getSupportFragmentManager().registerFragmentLifecycleCallbacks(mFragmentCallbackListener, true);
-    }
-
-    @Override
-    protected void onStop() {
-        super.onStop();
-        // launcher keluar dari layar (mis. masuk ke game): lepas cache gambar agar RAM kecil
-        git.artdeell.mojo.utils.MemoryDiet.trim(false);
     }
 
     @Override

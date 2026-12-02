@@ -738,13 +738,9 @@ public final class Tools {
                                     @Nullable String fragmentTag, @Nullable Bundle bundle) {
         // When people tab out, it might happen
         //TODO handle custom animations
-        androidx.fragment.app.FragmentTransaction transaction = fragmentActivity.getSupportFragmentManager().beginTransaction()
-                .setReorderingAllowed(true);
-        // mode Superlite: pindah layar tanpa animasi
-        if (!git.artdeell.mojo.utils.Superlite.isOn(fragmentActivity)) {
-            transaction.setCustomAnimations(R.anim.m3_enter, R.anim.m3_exit, R.anim.m3_pop_enter, R.anim.m3_pop_exit);
-        }
-        transaction
+        fragmentActivity.getSupportFragmentManager().beginTransaction()
+                .setReorderingAllowed(true)
+                .setCustomAnimations(R.anim.m3_enter, R.anim.m3_exit, R.anim.m3_pop_enter, R.anim.m3_pop_exit)
                 .addToBackStack(fragmentClass.getName())
                 .replace(R.id.container_fragment, fragmentClass, bundle, fragmentTag).commit();
     }

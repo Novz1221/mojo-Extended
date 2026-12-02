@@ -253,22 +253,14 @@ public class VersionListFragment extends Fragment {
         Context context = requireContext().getApplicationContext();
         String name = displayName(context, instance);
         Toast.makeText(context, R.string.m3_export_mrpack_busy, Toast.LENGTH_SHORT).show();
-        // bar progress di pojok kiri bawah: teks = file yang sedang ditulis, persen = byte yang sudah masuk
-        ProgressLayout.setProgress(ProgressLayout.EXPORT_MODPACK, 0, R.string.m3_export_mrpack_progress, name);
         MojoApplication.sExecutorService.execute(() -> {
             try (OutputStream out = context.getContentResolver().openOutputStream(uri)) {
                 if (out == null) throw new IOException("Cannot open output");
-                MrpackExporter.export(instance, name, out, (done, total, current) -> {
-                    int percent = (int) Math.min(100, (done * 100L) / Math.max(1, total));
-                    ProgressLayout.setProgress(ProgressLayout.EXPORT_MODPACK, percent,
-                            R.string.m3_export_mrpack_progress, current);
-                });
+                MrpackExporter.export(instance, name, out);
                 Tools.runOnUiThread(() -> Toast.makeText(context, R.string.m3_export_mrpack_done, Toast.LENGTH_LONG).show());
             } catch (IOException e) {
                 Tools.runOnUiThread(() -> Toast.makeText(context,
                         context.getString(R.string.m3_export_mrpack_failed, e.getMessage()), Toast.LENGTH_LONG).show());
-            } finally {
-                ProgressLayout.clearProgress(ProgressLayout.EXPORT_MODPACK);
             }
         });
     }

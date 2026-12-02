@@ -1,6 +1,5 @@
 package git.artdeell.mojo.prefs;
 
-import static git.artdeell.mojo.prefs.LauncherPreferences.PREF_BUTTONSIZE;
 import static git.artdeell.mojo.prefs.LauncherPreferences.PREF_BUTTON_TRANSPARENCY;
 import static git.artdeell.mojo.prefs.LauncherPreferences.PREF_DISABLE_GESTURES;
 import static git.artdeell.mojo.prefs.LauncherPreferences.PREF_ENABLE_GYRO;
@@ -34,14 +33,13 @@ public abstract class QuickSettingSideDialog extends com.kdt.SideDialogView {
     private SharedPreferences.Editor mEditor;
 
     private SwitchCompat mGyroSwitch, mGyroXSwitch, mGyroYSwitch, mGestureSwitch;
-    private CustomSeekbar mGyroSensitivityBar, mMouseSpeedBar, mGestureDelayBar, mResolutionBar, mTransparencyBar, mButtonSizeBar;
-    private TextView mGyroSensitivityText, mGyroSensitivityDisplayText, mMouseSpeedText, mGestureDelayText, mGestureDelayDisplayText, mResolutionText, mTransparencyText, mButtonSizeText;
+    private CustomSeekbar mGyroSensitivityBar, mMouseSpeedBar, mGestureDelayBar, mResolutionBar, mTransparencyBar;
+    private TextView mGyroSensitivityText, mGyroSensitivityDisplayText, mMouseSpeedText, mGestureDelayText, mGestureDelayDisplayText, mResolutionText, mTransparencyText;
 
     private boolean mOriginalGyroEnabled, mOriginalGyroXEnabled, mOriginalGyroYEnabled, mOriginalGestureDisabled;
     private float mOriginalGyroSensitivity, mOriginalMouseSpeed, mOriginalResolution;
     private int mOriginalGestureDelay;
     private short mOriginalTransparency;
-    private int mOriginalButtonSize, mPendingButtonSize;
 
     public QuickSettingSideDialog(Context context, ViewGroup parent) {
         super(context, parent, R.layout.dialog_quick_setting);
@@ -76,7 +74,6 @@ public abstract class QuickSettingSideDialog extends com.kdt.SideDialogView {
         mGestureDelayBar = mDialogContent.findViewById(R.id.editGestureDelay_seekbar);
         mResolutionBar = mDialogContent.findViewById(R.id.editResolution_seekbar);
         mTransparencyBar = mDialogContent.findViewById(R.id.buttonTransparency_seekBar);
-        mButtonSizeBar = mDialogContent.findViewById(R.id.buttonSize_seekBar);
 
         mGyroSensitivityText = mDialogContent.findViewById(R.id.editGyro_textView_percent);
         mGyroSensitivityDisplayText = mDialogContent.findViewById(R.id.editGyro_textView);
@@ -85,7 +82,6 @@ public abstract class QuickSettingSideDialog extends com.kdt.SideDialogView {
         mGestureDelayDisplayText = mDialogContent.findViewById(R.id.editGestureDelay_textView);
         mResolutionText = mDialogContent.findViewById(R.id.editResolution_textView_percent);
         mTransparencyText = mDialogContent.findViewById(R.id.buttonTransparency_textView_percent);
-        mButtonSizeText = mDialogContent.findViewById(R.id.buttonSize_textView_percent);
     }
 
     private void setupListeners() {
@@ -101,8 +97,6 @@ public abstract class QuickSettingSideDialog extends com.kdt.SideDialogView {
         mOriginalGestureDelay = PREF_LONGPRESS_TRIGGER;
         mOriginalResolution = PREF_SCALE_FACTOR;
         mOriginalTransparency = PREF_BUTTON_TRANSPARENCY;
-        mOriginalButtonSize = (int) PREF_BUTTONSIZE;
-        mPendingButtonSize = mOriginalButtonSize;
 
         mGyroSwitch.setChecked(mOriginalGyroEnabled);
         mGyroXSwitch.setChecked(mOriginalGyroXEnabled);
@@ -176,27 +170,6 @@ public abstract class QuickSettingSideDialog extends com.kdt.SideDialogView {
             onButtonTransparencyChanged();
         });
 
-        // Ukuran tombol: teks ikut bergerak, tombol baru dimuat ulang saat jari dilepas
-        mButtonSizeBar.setProgress(mOriginalButtonSize);
-        setSeekTextPercent(mButtonSizeText, mButtonSizeBar.getProgress());
-        mButtonSizeBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(android.widget.SeekBar seekBar, int progress, boolean fromUser) {
-                mPendingButtonSize = progress;
-                setSeekTextPercent(mButtonSizeText, progress);
-            }
-
-            @Override
-            public void onStartTrackingTouch(android.widget.SeekBar seekBar) { }
-
-            @Override
-            public void onStopTrackingTouch(android.widget.SeekBar seekBar) {
-                if (mPendingButtonSize == (int) PREF_BUTTONSIZE) return;
-                PREF_BUTTONSIZE = mPendingButtonSize;
-                mEditor.putInt("buttonscale", mPendingButtonSize);
-                onButtonSizeChanged();
-            }
-        });
 
         updateGyroVisibility(mOriginalGyroEnabled);
         updateGestureVisibility(mOriginalGestureDisabled);
@@ -250,7 +223,6 @@ public abstract class QuickSettingSideDialog extends com.kdt.SideDialogView {
         mGestureDelayBar.setOnSeekBarChangeListener(null);
         mResolutionBar.setOnSeekBarChangeListener(null);
         mTransparencyBar.setOnSeekBarChangeListener(null);
-        mButtonSizeBar.setOnSeekBarChangeListener(null);
     }
 
     private void setupCancelButton() {
@@ -279,10 +251,6 @@ public abstract class QuickSettingSideDialog extends com.kdt.SideDialogView {
             onGyroStateChanged();
             onResolutionChanged();
             onButtonTransparencyChanged();
-            if ((int) PREF_BUTTONSIZE != mOriginalButtonSize) {
-                PREF_BUTTONSIZE = mOriginalButtonSize;
-                onButtonSizeChanged();
-            }
         }
 
         disappear(true);
@@ -302,11 +270,5 @@ public abstract class QuickSettingSideDialog extends com.kdt.SideDialogView {
      * Called when the button transparency state is changed. Use {@link LauncherPreferences#PREF_BUTTON_TRANSPARENCY}
      */
     public abstract void onButtonTransparencyChanged();
-
-    /**
-     * Called after the button size was changed (when the finger is released from the seekbar).
-     * Use {@link LauncherPreferences#PREF_BUTTONSIZE}. The layout has to be reloaded to apply it.
-     */
-    public void onButtonSizeChanged() { }
 
 }

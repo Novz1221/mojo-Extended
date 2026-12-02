@@ -39,12 +39,6 @@ public final class Avatars {
         return COLORS[(h & 0x7fffffff) % COLORS.length];
     }
 
-    /** Buang semua foto di memori (diambil ulang dari server kalau dibutuhkan lagi). */
-    public static synchronized void clear() {
-        PHOTOS.clear();
-        FETCHED.clear();
-    }
-
     public static Bitmap photo(String key) {
         return key == null ? null : PHOTOS.get(key.toLowerCase(Locale.ROOT));
     }

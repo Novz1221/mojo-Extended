@@ -12,8 +12,6 @@ import static git.artdeell.mojo.game.renderer.def.Renderers.ZINK_RENDERER;
 import android.content.Context;
 import android.content.res.Resources;
 
-import git.artdeell.mojo.game.renderer.impl.PluginRenderSpec;
-
 import java.util.ArrayList;
 import java.util.List;
 
@@ -53,11 +51,6 @@ public class RendererCache {
             if (!r.compatibleDevice(context)) continue;
             rendererIds.add(renderer);
             rendererNames.add(resources.getString(r.displayName()));
-        }
-        for (PluginRenderSpec plugin : PluginRenderSpec.discoverAll(context)) {
-            if (!plugin.compatibleDevice(context)) continue;
-            rendererIds.add(plugin.tag());
-            rendererNames.add(plugin.label());
         }
         rendererIds.trimToSize();
         rendererNames.trimToSize();
