@@ -1,0 +1,22 @@
+diff -ruN a/app_mojo/src/main/java/git/artdeell/mojo/game/renderer/impl/PluginRenderSpec.java b/app_mojo/src/main/java/git/artdeell/mojo/game/renderer/impl/PluginRenderSpec.java
+--- a/app_mojo/src/main/java/git/artdeell/mojo/game/renderer/impl/PluginRenderSpec.java	2026-12-02 13:49:32.818724327 +0700
++++ b/app_mojo/src/main/java/git/artdeell/mojo/game/renderer/impl/PluginRenderSpec.java	2026-12-02 13:49:33.041114374 +0700
+@@ -32,6 +32,10 @@
+     private static final String META_RENDERER = "renderer";
+     private static final String META_ENV = "pojavEnv";
+ 
++    /** Libraries that already have a built-in RenderSpec, so they must not show up a second time as plugins. */
++    private static final java.util.Set<String> BUILT_IN_LIBRARIES = new java.util.HashSet<>(java.util.Arrays.asList(
++            "libmobileglues.so", "libgl4es_114.so", "libltw.so", "libEGL_mesa.so", "libEGL_legacy.so"));
++
+     private final String pkg;
+     private final String lib;
+     private String label;
+@@ -66,6 +70,7 @@
+                 if (decl == null) continue;
+                 String[] p = decl.split(":");
+                 if (p.length < 2 || p[1].isEmpty()) continue;
++                if (BUILT_IN_LIBRARIES.contains(p[1])) continue;
+                 out.add(new PluginRenderSpec(ai.packageName, p[1], p[0] + " (" + pm.getApplicationLabel(ai) + ")"));
+             }
+         } catch (Exception e) {
