@@ -1,0 +1,1568 @@
+diff --git a/app_mojo/src/main/java/git/artdeell/mojo/social/MusicPanel.java b/app_mojo/src/main/java/git/artdeell/mojo/social/MusicPanel.java
+new file mode 100644
+index 0000000..c1f6fb5
+--- /dev/null
++++ b/app_mojo/src/main/java/git/artdeell/mojo/social/MusicPanel.java
+@@ -0,0 +1,491 @@
++package git.artdeell.mojo.social;
++
++import android.app.Activity;
++import android.graphics.Outline;
++import android.graphics.Typeface;
++import android.graphics.drawable.GradientDrawable;
++import android.text.TextUtils;
++import android.view.Gravity;
++import android.view.View;
++import android.view.ViewGroup;
++import android.view.ViewOutlineProvider;
++import android.widget.FrameLayout;
++import android.widget.ImageView;
++import android.widget.LinearLayout;
++import android.widget.ScrollView;
++import android.widget.TextView;
++
++import git.artdeell.mojo.MojoApplication;
++import git.artdeell.mojo.R;
++import git.artdeell.mojo.contentbrowser.ImageLoader;
++import git.artdeell.mojo.social.music.MusicHistory;
++import git.artdeell.mojo.social.music.MusicPlayer;
++import git.artdeell.mojo.social.music.MusicTrack;
++import git.artdeell.mojo.social.music.YouTubeMusicApi;
++import git.artdeell.mojo.utils.M3Dialog;
++
++import java.util.List;
++
++/**
++ * Menu Musik di dalam game: kartu pemutar (sampul, judul, pemilik, prev / play / next, ulang otomatis)
++ * dan layar pencarian dengan riwayat serta ikon di setiap lagu.
++ */
++public final class MusicPanel {
++    private static final int C_CARD = 0xFF262932, C_BTN = 0xFF3A3D47, C_ROW = 0xFF474747, C_PLAYING = 0xFF3C4A66;
++    private static final int C_BLUE = 0xFFA8C7FA, C_BLUE_TEXT = 0xFF1B3A6B, C_TITLE = 0xFFC6C6C6, C_TEXT = 0xFFE6E6E6;
++    private static final int C_SUB = 0xFFB0B0B0, C_ERROR = 0xFFFF8A80, C_COVER_TOP = 0xFF18E0E0, C_CHIP = 0xFF3C3C3C;
++
++    private final Activity act;
++    private final Typeface font;
++    private final float density;
++    private final MusicPlayer player;
++    private final MusicHistory history;
++
++    private final FrameLayout root;
++    private final LinearLayout playerView;
++    private final LinearLayout searchView;
++
++    // pemutar
++    private ImageView cover;
++    private TextView coverHint, title, artist;
++    private ImageView btnPlay, btnRepeat;
++    private String shownThumb = "";
++
++    // pencarian
++    private TextView bar;
++    private LinearLayout listBody;
++    private ScrollView listScroll;
++    private List<MusicTrack> results;
++    private String query = "";
++    private String status;
++    private boolean statusError;
++    private int searchGen;
++
++    private final MusicPlayer.Listener listener = this::refresh;
++
++    public MusicPanel(Activity act, Typeface font) {
++        this.act = act;
++        this.font = font;
++        this.density = act.getResources().getDisplayMetrics().density;
++        this.player = MusicPlayer.get(act);
++        this.history = new MusicHistory(act);
++
++        root = new FrameLayout(act);
++        playerView = buildPlayer();
++        searchView = buildSearch();
++        searchView.setVisibility(View.GONE);
++        root.addView(playerView, new FrameLayout.LayoutParams(-1, -1));
++        root.addView(searchView, new FrameLayout.LayoutParams(-1, -1));
++
++        root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
++            @Override
++            public void onViewAttachedToWindow(View v) {
++                player.addListener(listener);
++                refresh();
++            }
++
++            @Override
++            public void onViewDetachedFromWindow(View v) {
++                player.removeListener(listener);
++            }
++        });
++        refresh();
++    }
++
++    public View view() {
++        return root;
++    }
++
++    // ------------------------------------------------------------------ kartu pemutar
++
++    private LinearLayout buildPlayer() {
++        LinearLayout col = new LinearLayout(act);
++        col.setOrientation(LinearLayout.VERTICAL);
++
++        // judul + tombol cari di pojok kanan atas
++        LinearLayout head = new LinearLayout(act);
++        head.setGravity(Gravity.CENTER_VERTICAL);
++        head.addView(label("MUSIK", 24, C_TITLE, true));
++        head.addView(new View(act), new LinearLayout.LayoutParams(0, 1, 1f));
++        ImageView search = circle(R.drawable.ic_m3_search, 40, C_BTN, 0xFFFFFFFF, v -> showSearch());
++        head.addView(search, new LinearLayout.LayoutParams(dp(40), dp(40)));
++        col.addView(head, new LinearLayout.LayoutParams(-1, -2));
++
++        // kartu
++        LinearLayout card = new LinearLayout(act);
++        card.setOrientation(LinearLayout.VERTICAL);
++        card.setBackground(bg(C_CARD, 16));
++        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, 0, 1f);
++        cardLp.topMargin = dp(8);
++        col.addView(card, cardLp);
++
++        // sampul dengan gradasi cyan ke warna kartu
++        FrameLayout coverFrame = new FrameLayout(act);
++        GradientDrawable grad = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
++                new int[]{C_COVER_TOP, C_CARD});
++        coverFrame.setBackground(grad);
++        final int radius = dp(16);
++        coverFrame.setOutlineProvider(new ViewOutlineProvider() {
++            @Override
++            public void getOutline(View v, Outline o) {
++                // bagian bawah dibuat keluar dari tampilan supaya hanya sudut atas yang membulat
++                o.setRoundRect(0, 0, v.getWidth(), v.getHeight() + radius, radius);
++            }
++        });
++        coverFrame.setClipToOutline(true);
++        cover = new ImageView(act);
++        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
++        coverFrame.addView(cover, new FrameLayout.LayoutParams(-1, -1));
++        View fade = new View(act);
++        fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
++                new int[]{0x00000000, C_CARD}));
++        coverFrame.addView(fade, new FrameLayout.LayoutParams(-1, -1));
++        coverHint = label("gambar music", 16, 0xFFFFFFFF, false);
++        coverHint.setGravity(Gravity.CENTER);
++        coverFrame.addView(coverHint, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
++        card.addView(coverFrame, new LinearLayout.LayoutParams(-1, 0, 1f));
++
++        title = label("", 22, C_TEXT, true);
++        title.setSingleLine(true);
++        title.setEllipsize(TextUtils.TruncateAt.END);
++        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-1, -2);
++        tl.leftMargin = dp(14);
++        tl.rightMargin = dp(14);
++        card.addView(title, tl);
++        artist = label("", 15, C_SUB, true);
++        artist.setSingleLine(true);
++        artist.setEllipsize(TextUtils.TruncateAt.END);
++        LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(-1, -2);
++        al.leftMargin = dp(14);
++        al.rightMargin = dp(14);
++        card.addView(artist, al);
++
++        // prev / play-pause / next
++        LinearLayout controls = new LinearLayout(act);
++        controls.setGravity(Gravity.CENTER);
++        ImageView prev = circle(R.drawable.ic_music_prev, 46, C_BTN, 0xFFFFFFFF, v -> player.prev());
++        btnPlay = circle(R.drawable.ic_music_play, 62, C_BTN, 0xFFFFFFFF, v -> onPlayPause());
++        ImageView next = circle(R.drawable.ic_music_next, 46, C_BTN, 0xFFFFFFFF, v -> player.next());
++        controls.addView(prev, new LinearLayout.LayoutParams(dp(46), dp(46)));
++        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(dp(62), dp(62));
++        pl.leftMargin = dp(14);
++        pl.rightMargin = dp(14);
++        controls.addView(btnPlay, pl);
++        controls.addView(next, new LinearLayout.LayoutParams(dp(46), dp(46)));
++        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, -2);
++        cl.topMargin = dp(10);
++        card.addView(controls, cl);
++
++        // tombol ulang otomatis di pojok kiri bawah
++        LinearLayout bottom = new LinearLayout(act);
++        bottom.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
++        btnRepeat = circle(R.drawable.ic_music_repeat, 40, C_BTN, 0xFFFFFFFF, v -> player.setRepeat(!player.isRepeat()));
++        bottom.addView(btnRepeat, new LinearLayout.LayoutParams(dp(40), dp(40)));
++        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, -2);
++        bl.topMargin = dp(6);
++        bl.leftMargin = dp(10);
++        bl.bottomMargin = dp(10);
++        card.addView(bottom, bl);
++        return col;
++    }
++
++    private void onPlayPause() {
++        if (player.current() == null) {
++            showSearch();
++            return;
++        }
++        player.toggle();
++    }
++
++    /** Sinkronkan tampilan dengan status pemutar. */
++    private void refresh() {
++        MusicTrack t = player.current();
++        title.setText(t != null ? t.title : "BELUM ADA LAGU");
++        if (player.error() != null) {
++            artist.setTextColor(C_ERROR);
++            artist.setText(player.error());
++        } else {
++            artist.setTextColor(C_SUB);
++            if (player.isLoading()) artist.setText(player.stage().isEmpty() ? "Memuat…" : player.stage());
++            else artist.setText(t != null ? t.artist : "Ketuk tombol cari untuk memilih lagu");
++        }
++        String thumb = t != null ? YouTubeMusicApi.resize(t.thumb, 544) : "";
++        if (!thumb.equals(shownThumb)) {
++            shownThumb = thumb;
++            if (thumb.isEmpty()) cover.setImageDrawable(null);
++            else ImageLoader.load(cover, thumb, 544);
++        }
++        coverHint.setVisibility(thumb.isEmpty() ? View.VISIBLE : View.GONE);
++        btnPlay.setImageResource(player.isPlaying() ? R.drawable.ic_music_pause : R.drawable.ic_music_play);
++        btnPlay.setAlpha(player.isLoading() ? 0.5f : 1f);
++        boolean rep = player.isRepeat();
++        btnRepeat.setBackground(circleBg(rep ? C_BLUE : C_BTN));
++        btnRepeat.setColorFilter(rep ? C_BLUE_TEXT : 0xFFFFFFFF);
++        if (searchView.getVisibility() == View.VISIBLE) renderSearch();
++    }
++
++    // ------------------------------------------------------------------ pencarian
++
++    private LinearLayout buildSearch() {
++        LinearLayout col = new LinearLayout(act);
++        col.setOrientation(LinearLayout.VERTICAL);
++
++        LinearLayout head = new LinearLayout(act);
++        head.setGravity(Gravity.CENTER_VERTICAL);
++        ImageView back = circle(R.drawable.ic_m3_back, 40, C_BTN, 0xFFFFFFFF, v -> hideSearch());
++        head.addView(back, new LinearLayout.LayoutParams(dp(40), dp(40)));
++        bar = label("", 15, C_TEXT, false);
++        bar.setSingleLine(true);
++        bar.setEllipsize(TextUtils.TruncateAt.END);
++        bar.setGravity(Gravity.CENTER_VERTICAL);
++        bar.setPadding(dp(14), 0, dp(14), 0);
++        bar.setBackground(bg(C_ROW, 20));
++        bar.setClickable(true);
++        bar.setOnClickListener(v -> askQuery());
++        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, dp(40), 1f);
++        bp.leftMargin = dp(8);
++        bp.rightMargin = dp(8);
++        head.addView(bar, bp);
++        ImageView hist = circle(R.drawable.ic_music_history, 40, C_BTN, 0xFFFFFFFF, v -> {
++            searchGen++;
++            results = null;
++            status = null;
++            renderSearch();
++        });
++        head.addView(hist, new LinearLayout.LayoutParams(dp(40), dp(40)));
++        col.addView(head, new LinearLayout.LayoutParams(-1, -2));
++
++        listScroll = new ScrollView(act);
++        listScroll.setVerticalScrollBarEnabled(false);
++        listBody = new LinearLayout(act);
++        listBody.setOrientation(LinearLayout.VERTICAL);
++        listScroll.addView(listBody, new FrameLayout.LayoutParams(-1, -2));
++        LinearLayout.LayoutParams ll = new LinearLayout.LayoutParams(-1, 0, 1f);
++        ll.topMargin = dp(10);
++        col.addView(listScroll, ll);
++        return col;
++    }
++
++    private void showSearch() {
++        playerView.setVisibility(View.GONE);
++        searchView.setVisibility(View.VISIBLE);
++        renderSearch();
++    }
++
++    private void hideSearch() {
++        searchView.setVisibility(View.GONE);
++        playerView.setVisibility(View.VISIBLE);
++    }
++
++    private void askQuery() {
++        M3Dialog.input(act, "Cari lagu", "Judul atau nama artis", query, "Cari", text -> {
++            runSearch(text);
++            return true;
++        });
++    }
++
++    private void runSearch(String raw) {
++        final String q = raw == null ? "" : raw.trim();
++        if (q.isEmpty()) return;
++        query = q;
++        history.add(q);
++        final int gen = ++searchGen;
++        results = null;
++        status = "Mencari…";
++        statusError = false;
++        renderSearch();
++        MojoApplication.sExecutorService.execute(() -> {
++            List<MusicTrack> found = null;
++            String err = null;
++            try {
++                found = YouTubeMusicApi.search(q);
++            } catch (Exception e) {
++                err = "Pencarian gagal: " + (e.getMessage() != null ? e.getMessage() : "periksa koneksi");
++            }
++            final List<MusicTrack> fr = found;
++            final String fe = err;
++            root.post(() -> {
++                if (gen != searchGen || !root.isAttachedToWindow()) return;
++                results = fr;
++                status = fe != null ? fe : (fr == null || fr.isEmpty() ? "Tidak ada hasil untuk \"" + q + "\"" : null);
++                statusError = fe != null;
++                renderSearch();
++            });
++        });
++    }
++
++    private void renderSearch() {
++        bar.setText(query.isEmpty() ? "Ketuk untuk mencari lagu…" : query);
++        bar.setTextColor(query.isEmpty() ? C_SUB : C_TEXT);
++        listBody.removeAllViews();
++        if (status != null) {
++            listBody.addView(note(status, statusError ? C_ERROR : C_SUB));
++            return;
++        }
++        if (results != null && !results.isEmpty()) {
++            MusicTrack now = player.current();
++            for (int i = 0; i < results.size(); i++) listBody.addView(songRow(results, i, now));
++            listScroll.scrollTo(0, 0);
++            return;
++        }
++        renderHistory();
++    }
++
++    private void renderHistory() {
++        List<String> items = history.list();
++        LinearLayout head = new LinearLayout(act);
++        head.setGravity(Gravity.CENTER_VERTICAL);
++        head.addView(label("RIWAYAT PENCARIAN", 13, C_SUB, true));
++        head.addView(new View(act), new LinearLayout.LayoutParams(0, 1, 1f));
++        if (!items.isEmpty()) {
++            TextView clear = chip("HAPUS", 11);
++            clear.setOnClickListener(v -> {
++                history.clear();
++                renderSearch();
++            });
++            head.addView(clear);
++        }
++        listBody.addView(head, new LinearLayout.LayoutParams(-1, -2));
++        if (items.isEmpty()) {
++            listBody.addView(note("Belum ada riwayat pencarian", C_SUB));
++            return;
++        }
++        for (String item : items) {
++            LinearLayout row = new LinearLayout(act);
++            row.setGravity(Gravity.CENTER_VERTICAL);
++            row.setPadding(dp(12), dp(10), dp(8), dp(10));
++            row.setBackground(bg(C_ROW, 12));
++            row.setClickable(true);
++            row.setOnClickListener(v -> runSearch(item));
++            ImageView ic = new ImageView(act);
++            ic.setImageResource(R.drawable.ic_music_history);
++            ic.setColorFilter(C_SUB);
++            row.addView(ic, new LinearLayout.LayoutParams(dp(20), dp(20)));
++            TextView text = label(item, 15, C_TEXT, false);
++            text.setSingleLine(true);
++            text.setEllipsize(TextUtils.TruncateAt.END);
++            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, -2, 1f);
++            tp.leftMargin = dp(10);
++            row.addView(text, tp);
++            ImageView x = new ImageView(act);
++            x.setImageResource(R.drawable.ic_m3_close);
++            x.setColorFilter(C_SUB);
++            x.setPadding(dp(6), dp(6), dp(6), dp(6));
++            x.setClickable(true);
++            x.setOnClickListener(v -> {
++                history.remove(item);
++                renderSearch();
++            });
++            row.addView(x, new LinearLayout.LayoutParams(dp(32), dp(32)));
++            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
++            rp.topMargin = dp(6);
++            listBody.addView(row, rp);
++        }
++    }
++
++    /** Satu baris lagu: ikon not musik (diganti sampul kalau ada), judul, artis dan durasi. */
++    private View songRow(List<MusicTrack> list, int i, MusicTrack now) {
++        MusicTrack t = list.get(i);
++        LinearLayout row = new LinearLayout(act);
++        row.setGravity(Gravity.CENTER_VERTICAL);
++        row.setPadding(dp(8), dp(8), dp(12), dp(8));
++        boolean playing = now != null && now.id.equals(t.id);
++        row.setBackground(bg(playing ? C_PLAYING : C_ROW, 12));
++        row.setClickable(true);
++        row.setOnClickListener(v -> {
++            player.playQueue(list, i);
++            hideSearch();
++        });
++
++        FrameLayout icon = new FrameLayout(act);
++        icon.setBackground(bg(0xFF2B2E36, 10));
++        icon.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
++        icon.setClipToOutline(true);
++        ImageView note = new ImageView(act);
++        note.setImageResource(R.drawable.ic_song_note);
++        note.setPadding(dp(8), dp(8), dp(8), dp(8));
++        icon.addView(note, new FrameLayout.LayoutParams(-1, -1));
++        ImageView thumb = new ImageView(act);
++        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
++        icon.addView(thumb, new FrameLayout.LayoutParams(-1, -1));
++        ImageLoader.load(thumb, t.thumb, 120);
++        row.addView(icon, new LinearLayout.LayoutParams(dp(48), dp(48)));
++
++        LinearLayout text = new LinearLayout(act);
++        text.setOrientation(LinearLayout.VERTICAL);
++        TextView name = label(t.title, 14, C_TEXT, false);
++        name.setSingleLine(true);
++        name.setEllipsize(TextUtils.TruncateAt.END);
++        text.addView(name);
++        String sub = t.artist + (t.duration.isEmpty() ? "" : (t.artist.isEmpty() ? "" : "  •  ") + t.duration);
++        TextView by = label(sub, 11, C_SUB, false);
++        by.setSingleLine(true);
++        by.setEllipsize(TextUtils.TruncateAt.END);
++        text.addView(by);
++        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, -2, 1f);
++        tp.leftMargin = dp(10);
++        row.addView(text, tp);
++
++        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
++        rp.topMargin = dp(6);
++        row.setLayoutParams(rp);
++        return row;
++    }
++
++    // ------------------------------------------------------------------ helper tampilan
++
++    private int dp(float v) {
++        return (int) (v * density + 0.5f);
++    }
++
++    private GradientDrawable bg(int color, float radiusDp) {
++        GradientDrawable d = new GradientDrawable();
++        d.setColor(color);
++        d.setCornerRadius(dp(radiusDp));
++        return d;
++    }
++
++    private GradientDrawable circleBg(int color) {
++        GradientDrawable d = new GradientDrawable();
++        d.setShape(GradientDrawable.OVAL);
++        d.setColor(color);
++        return d;
++    }
++
++    private ImageView circle(int icon, int sizeDp, int bgColor, int tint, View.OnClickListener click) {
++        ImageView b = new ImageView(act);
++        b.setImageResource(icon);
++        b.setColorFilter(tint);
++        int pad = dp(sizeDp * 0.27f);
++        b.setPadding(pad, pad, pad, pad);
++        b.setBackground(circleBg(bgColor));
++        b.setClickable(true);
++        b.setOnClickListener(click);
++        return b;
++    }
++
++    private TextView label(String text, float sp, int color, boolean pixel) {
++        TextView t = new TextView(act);
++        t.setText(text);
++        t.setTextSize(sp);
++        t.setTextColor(color);
++        if (pixel && font != null) t.setTypeface(font);
++        return t;
++    }
++
++    private TextView chip(String text, float sp) {
++        TextView t = label(text, sp, C_TITLE, true);
++        t.setGravity(Gravity.CENTER);
++        t.setSingleLine(true);
++        t.setPadding(dp(12), dp(6), dp(12), dp(6));
++        t.setBackground(bg(C_CHIP, 14));
++        t.setClickable(true);
++        return t;
++    }
++
++    private TextView note(String text, int color) {
++        TextView t = label(text, 13, color, false);
++        t.setPadding(dp(4), dp(12), dp(4), dp(12));
++        return t;
++    }
++}
+diff --git a/app_mojo/src/main/java/git/artdeell/mojo/social/SocialOverlay.java b/app_mojo/src/main/java/git/artdeell/mojo/social/SocialOverlay.java
+index ef9b9a7..7ef40d0 100644
+--- a/app_mojo/src/main/java/git/artdeell/mojo/social/SocialOverlay.java
++++ b/app_mojo/src/main/java/git/artdeell/mojo/social/SocialOverlay.java
+@@ -72,7 +72,7 @@ import git.artdeell.mojo.utils.M3Dialog;
+  * overlay hanya mengirim perintah dan menerima status lewat broadcast.
+  */
+ public class SocialOverlay {
+-    private static final int PAGE_NONE = 0, PAGE_FRIENDS = 1, PAGE_VOICE = 2, PAGE_CHAT = 3, PAGE_SETTINGS = 4, PAGE_REQUESTS = 5, PAGE_REC = 6, PAGE_DL = 7;
++    private static final int PAGE_NONE = 0, PAGE_FRIENDS = 1, PAGE_VOICE = 2, PAGE_CHAT = 3, PAGE_SETTINGS = 4, PAGE_REQUESTS = 5, PAGE_REC = 6, PAGE_DL = 7, PAGE_MUSIC = 8;
+     private static final int MAX_VOICE = 6;
+     private static final long POLL_MS = 3000, COOLDOWN_MS = 3000, VOICE_STALE_MS = 90000;
+     private static final int REQ_MIC = 7712;
+@@ -93,7 +93,7 @@ public class SocialOverlay {
+     private final LinearLayout toolbar;
+     private final LinearLayout strip;
+     private final FrameLayout panel;
+-    private final ImageView[] toolButtons = new ImageView[5];
++    private final ImageView[] toolButtons = new ImageView[6];
+     private final SharedPreferences notifPrefs;
+     private ImageView bellBtn, closeBtn;
+ 
+@@ -229,6 +229,18 @@ public class SocialOverlay {
+         LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(dp(44), dp(44));
+         dlLp.topMargin = dp(5);
+         toolbar.addView(dlBtn, dlLp);
++        // tombol Musik, tepat di atas tombol bel (mute notifikasi)
++        ImageView musicBtn = new ImageView(activity);
++        musicBtn.setImageResource(R.drawable.ic_music_note);
++        musicBtn.setColorFilter(0xFFFFFFFF);
++        musicBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
++        musicBtn.setBackground(bg(C_TOOL_BTN, 10));
++        musicBtn.setClickable(true);
++        musicBtn.setOnClickListener(v -> togglePage(PAGE_MUSIC));
++        toolButtons[5] = musicBtn;
++        LinearLayout.LayoutParams musicLp = new LinearLayout.LayoutParams(dp(44), dp(44));
++        musicLp.topMargin = dp(5);
++        toolbar.addView(musicBtn, musicLp);
+         bellBtn = new ImageView(activity);
+         bellBtn.setImageResource(notifOn() ? R.drawable.ic_social_bell : R.drawable.ic_social_bell_off);
+         bellBtn.setColorFilter(0xFFFFFFFF);
+@@ -774,6 +786,15 @@ public class SocialOverlay {
+             positionStrip();
+             return;
+         }
++        if (p == PAGE_MUSIC) {
++            // menu Musik: tidak butuh login sosial
++            View mv = new MusicPanel(act, font).view();
++            panel.addView(mv, new FrameLayout.LayoutParams(-1, -1));
++            if (wasOpen) fadeIn(mv);
++            highlight();
++            positionStrip();
++            return;
++        }
+         if (!client.isLoggedIn()) {
+             LinearLayout c = column();
+             c.addView(label("SOSIAL", 26, C_TITLE));
+@@ -829,7 +850,7 @@ public class SocialOverlay {
+ 
+     private void highlight() {
+         if (closeBtn != null) closeBtn.setVisibility(page != PAGE_NONE ? View.VISIBLE : View.GONE);
+-        int active = page == PAGE_FRIENDS || page == PAGE_REQUESTS ? 0 : page == PAGE_VOICE || page == PAGE_SETTINGS ? 1 : page == PAGE_CHAT ? 2 : page == PAGE_REC ? 3 : page == PAGE_DL ? 4 : -1;
++        int active = page == PAGE_FRIENDS || page == PAGE_REQUESTS ? 0 : page == PAGE_VOICE || page == PAGE_SETTINGS ? 1 : page == PAGE_CHAT ? 2 : page == PAGE_REC ? 3 : page == PAGE_DL ? 4 : page == PAGE_MUSIC ? 5 : -1;
+         for (int i = 0; i < toolButtons.length; i++) toolButtons[i].setBackground(bg(i == active ? C_TOOL_ON : C_TOOL_BTN, 10));
+     }
+ 
+diff --git a/app_mojo/src/main/java/git/artdeell/mojo/social/music/MusicHistory.java b/app_mojo/src/main/java/git/artdeell/mojo/social/music/MusicHistory.java
+new file mode 100644
+index 0000000..4d9291a
+--- /dev/null
++++ b/app_mojo/src/main/java/git/artdeell/mojo/social/music/MusicHistory.java
+@@ -0,0 +1,54 @@
++package git.artdeell.mojo.social.music;
++
++import android.content.Context;
++import android.content.SharedPreferences;
++
++import org.json.JSONArray;
++
++import java.util.ArrayList;
++import java.util.List;
++
++/** Riwayat pencarian lagu, terbaru di atas, disimpan di perangkat. */
++public final class MusicHistory {
++    private static final String PREFS = "music_player", KEY = "history";
++    private static final int MAX = 15;
++
++    private final SharedPreferences prefs;
++
++    public MusicHistory(Context context) {
++        prefs = context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
++    }
++
++    public List<String> list() {
++        List<String> out = new ArrayList<>();
++        try {
++            JSONArray a = new JSONArray(prefs.getString(KEY, "[]"));
++            for (int i = 0; i < a.length(); i++) out.add(a.getString(i));
++        } catch (Exception ignored) { }
++        return out;
++    }
++
++    public void add(String query) {
++        if (query == null || query.trim().isEmpty()) return;
++        String q = query.trim();
++        List<String> l = list();
++        for (int i = l.size() - 1; i >= 0; i--) if (l.get(i).equalsIgnoreCase(q)) l.remove(i);
++        l.add(0, q);
++        while (l.size() > MAX) l.remove(l.size() - 1);
++        save(l);
++    }
++
++    public void remove(String query) {
++        List<String> l = list();
++        l.remove(query);
++        save(l);
++    }
++
++    public void clear() {
++        save(new ArrayList<>());
++    }
++
++    private void save(List<String> l) {
++        prefs.edit().putString(KEY, new JSONArray(l).toString()).apply();
++    }
++}
+diff --git a/app_mojo/src/main/java/git/artdeell/mojo/social/music/MusicPlayer.java b/app_mojo/src/main/java/git/artdeell/mojo/social/music/MusicPlayer.java
+new file mode 100644
+index 0000000..a16e2d5
+--- /dev/null
++++ b/app_mojo/src/main/java/git/artdeell/mojo/social/music/MusicPlayer.java
+@@ -0,0 +1,264 @@
++package git.artdeell.mojo.social.music;
++
++import android.content.Context;
++import android.media.AudioAttributes;
++import android.media.MediaPlayer;
++import android.os.Handler;
++import android.os.Looper;
++
++import git.artdeell.mojo.MojoApplication;
++
++import java.io.File;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.Comparator;
++import java.util.List;
++import java.util.concurrent.CopyOnWriteArrayList;
++
++/**
++ * Pemutar musik tunggal untuk satu proses game. Tetap berbunyi saat panel musik ditutup.
++ * Lagu diunduh dulu ke cache lalu diputar dari file lokal. Semua perubahan status terjadi di main thread.
++ */
++public final class MusicPlayer {
++    public interface Listener {
++        void onChanged();
++    }
++
++    private static final long PREPARE_TIMEOUT_MS = 15000;
++    private static final int CACHE_FILES = 15;
++
++    private static MusicPlayer instance;
++
++    public static synchronized MusicPlayer get(Context context) {
++        if (instance == null) instance = new MusicPlayer(context.getApplicationContext());
++        return instance;
++    }
++
++    private final Context app;
++    private final Handler main = new Handler(Looper.getMainLooper());
++    private final List<MusicTrack> queue = new ArrayList<>();
++    private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
++    private MediaPlayer mp;
++    private int index = -1;
++    private int generation;
++    private boolean repeat, loading, playing;
++    private String error, stage = "";
++
++    private MusicPlayer(Context app) {
++        this.app = app;
++    }
++
++    public void addListener(Listener l) {
++        listeners.addIfAbsent(l);
++    }
++
++    public void removeListener(Listener l) {
++        listeners.remove(l);
++    }
++
++    private void changed() {
++        for (Listener l : listeners) l.onChanged();
++    }
++
++    public MusicTrack current() {
++        return index >= 0 && index < queue.size() ? queue.get(index) : null;
++    }
++
++    public boolean isPlaying() {
++        return playing;
++    }
++
++    public boolean isLoading() {
++        return loading;
++    }
++
++    public boolean isRepeat() {
++        return repeat;
++    }
++
++    public String error() {
++        return error;
++    }
++
++    /** Tahap yang sedang berjalan saat memuat, misalnya "Mengunduh lagu…". */
++    public String stage() {
++        return stage;
++    }
++
++    /** Putar lagu ke-[start] dari daftar hasil pencarian; lagu berikutnya mengikuti daftar itu. */
++    public void playQueue(List<MusicTrack> tracks, int start) {
++        if (tracks == null || start < 0 || start >= tracks.size()) return;
++        queue.clear();
++        queue.addAll(tracks);
++        playIndex(start);
++    }
++
++    public void next() {
++        if (queue.isEmpty()) return;
++        playIndex((index + 1) % queue.size());
++    }
++
++    public void prev() {
++        if (queue.isEmpty()) return;
++        playIndex((index - 1 + queue.size()) % queue.size());
++    }
++
++    public void toggle() {
++        if (current() == null || loading) return;
++        try {
++            if (mp == null) {
++                playIndex(index);
++            } else if (playing) {
++                mp.pause();
++                playing = false;
++            } else {
++                mp.start();
++                playing = true;
++            }
++        } catch (IllegalStateException e) {
++            playIndex(index);
++            return;
++        }
++        changed();
++    }
++
++    /** Ulang lagu yang sedang diputar terus-menerus. */
++    public void setRepeat(boolean on) {
++        repeat = on;
++        try {
++            if (mp != null) mp.setLooping(on);
++        } catch (IllegalStateException ignored) { }
++        changed();
++    }
++
++    public void release() {
++        generation++;
++        releasePlayer();
++        queue.clear();
++        index = -1;
++        loading = false;
++        playing = false;
++        error = null;
++        changed();
++    }
++
++    private void setStage(int my, String text) {
++        main.post(() -> {
++            if (my != generation) return;
++            stage = text;
++            changed();
++        });
++    }
++
++    private void playIndex(int i) {
++        final int my = ++generation;
++        index = i;
++        final MusicTrack track = queue.get(i);
++        releasePlayer();
++        loading = true;
++        playing = false;
++        error = null;
++        stage = "Mengambil tautan lagu…";
++        changed();
++        MojoApplication.sExecutorService.execute(() -> {
++            try {
++                File dir = new File(app.getCacheDir(), "music");
++                File file = new File(dir, track.id.replaceAll("[^A-Za-z0-9_-]", "_") + ".m4a");
++                if (!file.isFile() || file.length() == 0) {
++                    YouTubeMusicApi.Stream s = YouTubeMusicApi.resolve(track.id);
++                    if (my != generation) return;
++                    setStage(my, "Mengunduh lagu…");
++                    YouTubeMusicApi.download(s, file);
++                    prune(dir);
++                }
++                if (my != generation) return;
++                main.post(() -> {
++                    if (my == generation) start(file, my);
++                });
++            } catch (Exception e) {
++                main.post(() -> {
++                    if (my != generation) return;
++                    fail(e.getMessage() != null ? e.getMessage() : "Gagal mengambil lagu");
++                });
++            }
++        });
++    }
++
++    private void start(File file, int my) {
++        try {
++            stage = "Menyiapkan audio…";
++            changed();
++            MediaPlayer m = new MediaPlayer();
++            mp = m;
++            m.setAudioAttributes(new AudioAttributes.Builder()
++                    .setUsage(AudioAttributes.USAGE_MEDIA)
++                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
++                    .build());
++            m.setDataSource(file.getAbsolutePath());
++            m.setLooping(repeat);
++            m.setOnPreparedListener(p -> {
++                if (my != generation) {
++                    p.release();
++                    return;
++                }
++                loading = false;
++                p.start();
++                playing = true;
++                changed();
++            });
++            m.setOnCompletionListener(p -> {
++                if (my != generation) return;
++                if (index + 1 < queue.size()) {
++                    playIndex(index + 1);
++                } else {
++                    playing = false;
++                    changed();
++                }
++            });
++            m.setOnErrorListener((p, what, extra) -> {
++                if (my == generation) {
++                    file.delete();
++                    fail("Gagal memutar lagu (kode " + what + ", " + extra + ")");
++                }
++                return true;
++            });
++            m.prepareAsync();
++            main.postDelayed(() -> {
++                if (my == generation && loading) {
++                    file.delete();
++                    fail("Waktu habis saat menyiapkan audio");
++                }
++            }, PREPARE_TIMEOUT_MS);
++        } catch (Exception e) {
++            fail("Gagal memutar lagu");
++        }
++    }
++
++    private void fail(String message) {
++        releasePlayer();
++        loading = false;
++        playing = false;
++        error = message;
++        changed();
++    }
++
++    private void releasePlayer() {
++        MediaPlayer m = mp;
++        mp = null;
++        if (m == null) return;
++        try {
++            m.setOnPreparedListener(null);
++            m.setOnCompletionListener(null);
++            m.setOnErrorListener(null);
++            m.release();
++        } catch (Exception ignored) { }
++    }
++
++    /** Simpan hanya beberapa lagu terakhir di cache. */
++    private static void prune(File dir) {
++        File[] files = dir.listFiles((d, name) -> name.endsWith(".m4a"));
++        if (files == null || files.length <= CACHE_FILES) return;
++        Arrays.sort(files, Comparator.comparingLong(File::lastModified));
++        for (int i = 0; i < files.length - CACHE_FILES; i++) files[i].delete();
++    }
++}
+diff --git a/app_mojo/src/main/java/git/artdeell/mojo/social/music/MusicTrack.java b/app_mojo/src/main/java/git/artdeell/mojo/social/music/MusicTrack.java
+new file mode 100644
+index 0000000..81c4c82
+--- /dev/null
++++ b/app_mojo/src/main/java/git/artdeell/mojo/social/music/MusicTrack.java
+@@ -0,0 +1,20 @@
++package git.artdeell.mojo.social.music;
++
++/** Satu lagu hasil pencarian. */
++public final class MusicTrack {
++    public final String id;
++    public final String title;
++    public final String artist;
++    /** URL gambar sampul, boleh kosong. */
++    public final String thumb;
++    /** Teks durasi seperti "3:45", boleh kosong. */
++    public final String duration;
++
++    public MusicTrack(String id, String title, String artist, String thumb, String duration) {
++        this.id = id;
++        this.title = title;
++        this.artist = artist;
++        this.thumb = thumb;
++        this.duration = duration;
++    }
++}
+diff --git a/app_mojo/src/main/java/git/artdeell/mojo/social/music/YouTubeMusicApi.java b/app_mojo/src/main/java/git/artdeell/mojo/social/music/YouTubeMusicApi.java
+new file mode 100644
+index 0000000..4f5abb2
+--- /dev/null
++++ b/app_mojo/src/main/java/git/artdeell/mojo/social/music/YouTubeMusicApi.java
+@@ -0,0 +1,359 @@
++package git.artdeell.mojo.social.music;
++
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++
++import java.io.ByteArrayOutputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.OutputStream;
++import java.net.HttpURLConnection;
++import java.net.URL;
++import java.nio.charset.StandardCharsets;
++import java.util.ArrayList;
++import java.util.HashSet;
++import java.util.List;
++import java.util.Set;
++import java.util.regex.Pattern;
++
++/**
++ * Klien kecil untuk YouTube Music: cari lagu dan ambil URL audio.
++ *
++ * Memakai API InnerTube yang tidak resmi (sama dengan yang dipakai Muzza). Google bisa mengubahnya
++ * kapan saja; kalau pencarian atau pemutaran mendadak gagal, perbarui nilai di blok KONFIGURASI.
++ * Pemutaran memakai klien Android VR / iOS yang memberi URL langsung tanpa token PO.
++ */
++public final class YouTubeMusicApi {
++    // ============================== KONFIGURASI (perbarui di sini kalau YouTube berubah) ==============================
++    private static final String SEARCH_URL = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false";
++    private static final String PLAYER_URL = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false";
++    /** Filter "Lagu" (sama dengan YouTube.SearchFilter.FILTER_SONG di Muzza). */
++    private static final String FILTER_SONG = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
++    private static final String WEB_REMIX_VERSION = "1.20250310.01.00";
++    private static final String WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
++
++    private static final String VR_VERSION = "1.61.48";
++    private static final String VR_UA = "com.google.android.apps.youtube.vr.oculus/" + VR_VERSION
++            + " (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
++    private static final String IOS_VERSION = "20.10.4";
++    private static final String IOS_UA = "com.google.ios.youtube/" + IOS_VERSION
++            + " (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
++    // ==================================================================================================================
++
++    private static final Pattern DURATION = Pattern.compile("^\\d{1,2}(:\\d{2}){1,2}$");
++    private static final int TIMEOUT_MS = 12000;
++
++    /** URL audio yang siap diputar beserta User-Agent yang wajib dikirim ke server. */
++    public static final class Stream {
++        public final String url;
++        public final String userAgent;
++        /** Ukuran file dalam byte, 0 kalau tidak diketahui. */
++        public final long length;
++
++        Stream(String url, String userAgent, long length) {
++            this.url = url;
++            this.userAgent = userAgent;
++            this.length = length;
++        }
++    }
++
++    private YouTubeMusicApi() {}
++
++    // ------------------------------------------------------------------ pencarian
++
++    public static List<MusicTrack> search(String query) throws IOException {
++        try {
++            JSONObject client = new JSONObject()
++                    .put("clientName", "WEB_REMIX")
++                    .put("clientVersion", WEB_REMIX_VERSION)
++                    .put("hl", "en")
++                    .put("gl", "US");
++            JSONObject body = new JSONObject()
++                    .put("context", new JSONObject().put("client", client))
++                    .put("query", query)
++                    .put("params", FILTER_SONG);
++            String json = post(SEARCH_URL, body.toString(), WEB_UA, "https://music.youtube.com");
++            List<JSONObject> items = new ArrayList<>();
++            collect(new JSONObject(json), "musicResponsiveListItemRenderer", items);
++            List<MusicTrack> out = new ArrayList<>();
++            Set<String> seen = new HashSet<>();
++            for (JSONObject item : items) {
++                MusicTrack t = parseItem(item);
++                if (t != null && seen.add(t.id)) out.add(t);
++            }
++            return out;
++        } catch (JSONException e) {
++            throw new IOException("Respons pencarian tidak dikenali", e);
++        }
++    }
++
++    /** Cari semua objek dengan key tertentu di mana pun posisinya, supaya tahan perubahan susunan JSON. */
++    private static void collect(Object node, String key, List<JSONObject> out) {
++        if (node instanceof JSONObject) {
++            JSONObject o = (JSONObject) node;
++            java.util.Iterator<String> it = o.keys();
++            while (it.hasNext()) {
++                String k = it.next();
++                Object v = o.opt(k);
++                if (k.equals(key) && v instanceof JSONObject) out.add((JSONObject) v);
++                else collect(v, key, out);
++            }
++        } else if (node instanceof JSONArray) {
++            JSONArray a = (JSONArray) node;
++            for (int i = 0; i < a.length(); i++) collect(a.opt(i), key, out);
++        }
++    }
++
++    private static MusicTrack parseItem(JSONObject item) {
++        String id = item.optJSONObject("playlistItemData") != null
++                ? item.optJSONObject("playlistItemData").optString("videoId", "") : "";
++        if (id.isEmpty()) {
++            List<JSONObject> watch = new ArrayList<>();
++            collect(item, "watchEndpoint", watch);
++            for (JSONObject w : watch) {
++                String v = w.optString("videoId", "");
++                if (!v.isEmpty()) {
++                    id = v;
++                    break;
++                }
++            }
++        }
++        if (id.isEmpty()) return null;
++
++        JSONArray columns = item.optJSONArray("flexColumns");
++        if (columns == null || columns.length() == 0) return null;
++        String title = joinRuns(runs(columns.optJSONObject(0)), false);
++        if (title.isEmpty()) return null;
++
++        String artist = "", duration = "";
++        if (columns.length() > 1) {
++            JSONArray runs = runs(columns.optJSONObject(1));
++            List<String> artists = new ArrayList<>();
++            List<String> plain = new ArrayList<>();
++            for (int i = 0; runs != null && i < runs.length(); i++) {
++                JSONObject run = runs.optJSONObject(i);
++                if (run == null) continue;
++                String text = run.optString("text", "").trim();
++                if (text.isEmpty() || text.equals("•")) continue;
++                if (DURATION.matcher(text).matches()) {
++                    duration = text;
++                    continue;
++                }
++                plain.add(text);
++                String page = pageType(run);
++                if (page.contains("ARTIST")) artists.add(text);
++            }
++            if (!artists.isEmpty()) artist = join(artists);
++            else if (plain.size() > 1) artist = plain.get(1);
++            else if (!plain.isEmpty()) artist = plain.get(0);
++        }
++        return new MusicTrack(id, title, artist, thumbnail(item), duration);
++    }
++
++    private static JSONArray runs(JSONObject column) {
++        if (column == null) return null;
++        JSONObject r = column.optJSONObject("musicResponsiveListItemFlexColumnRenderer");
++        if (r == null) return null;
++        JSONObject text = r.optJSONObject("text");
++        return text == null ? null : text.optJSONArray("runs");
++    }
++
++    private static String joinRuns(JSONArray runs, boolean all) {
++        if (runs == null) return "";
++        StringBuilder sb = new StringBuilder();
++        for (int i = 0; i < runs.length(); i++) {
++            JSONObject run = runs.optJSONObject(i);
++            if (run == null) continue;
++            sb.append(run.optString("text", ""));
++            if (!all) break;
++        }
++        return sb.toString().trim();
++    }
++
++    private static String pageType(JSONObject run) {
++        JSONObject nav = run.optJSONObject("navigationEndpoint");
++        JSONObject browse = nav == null ? null : nav.optJSONObject("browseEndpoint");
++        JSONObject cfg = browse == null ? null : browse.optJSONObject("browseEndpointContextSupportedConfigs");
++        JSONObject music = cfg == null ? null : cfg.optJSONObject("browseEndpointContextMusicConfig");
++        return music == null ? "" : music.optString("pageType", "");
++    }
++
++    private static String join(List<String> parts) {
++        StringBuilder sb = new StringBuilder();
++        for (String p : parts) {
++            if (sb.length() > 0) sb.append(", ");
++            sb.append(p);
++        }
++        return sb.toString();
++    }
++
++    private static String thumbnail(JSONObject item) {
++        JSONObject t = item.optJSONObject("thumbnail");
++        JSONObject r = t == null ? null : t.optJSONObject("musicThumbnailRenderer");
++        JSONObject inner = r == null ? null : r.optJSONObject("thumbnail");
++        JSONArray list = inner == null ? null : inner.optJSONArray("thumbnails");
++        if (list == null || list.length() == 0) return "";
++        JSONObject last = list.optJSONObject(list.length() - 1);
++        return last == null ? "" : last.optString("url", "");
++    }
++
++    /** Ubah ukuran thumbnail googleusercontent (=w60-h60-...) ke ukuran yang diminta. */
++    public static String resize(String url, int px) {
++        if (url == null || url.isEmpty()) return "";
++        return url.replaceAll("=w\\d+-h\\d+", "=w" + px + "-h" + px);
++    }
++
++    // ------------------------------------------------------------------ pemutaran
++
++    /** Ambil URL audio. Mencoba klien Android VR dulu, lalu iOS. */
++    public static Stream resolve(String videoId) throws IOException {
++        IOException last = null;
++        for (int attempt = 0; attempt < 2; attempt++) {
++            boolean vr = attempt == 0;
++            try {
++                Stream s = resolveWith(videoId, vr);
++                if (s != null) return s;
++            } catch (IOException e) {
++                last = e;
++            }
++        }
++        throw last != null ? last : new IOException("Lagu ini tidak bisa diputar");
++    }
++
++    private static Stream resolveWith(String videoId, boolean vr) throws IOException {
++        try {
++            JSONObject client = new JSONObject().put("hl", "en").put("gl", "US");
++            String ua;
++            if (vr) {
++                client.put("clientName", "ANDROID_VR").put("clientVersion", VR_VERSION)
++                        .put("deviceMake", "Oculus").put("deviceModel", "Quest 3")
++                        .put("osName", "Android").put("osVersion", "12L").put("androidSdkVersion", 32);
++                ua = VR_UA;
++            } else {
++                client.put("clientName", "IOS").put("clientVersion", IOS_VERSION)
++                        .put("deviceMake", "Apple").put("deviceModel", "iPhone16,2")
++                        .put("osName", "iPhone").put("osVersion", "18.3.2.22D82");
++                ua = IOS_UA;
++            }
++            JSONObject body = new JSONObject()
++                    .put("context", new JSONObject().put("client", client))
++                    .put("videoId", videoId)
++                    .put("contentCheckOk", true)
++                    .put("racyCheckOk", true);
++            JSONObject res = new JSONObject(post(PLAYER_URL, body.toString(), ua, null));
++            JSONObject status = res.optJSONObject("playabilityStatus");
++            if (status != null && !"OK".equals(status.optString("status"))) {
++                String reason = status.optString("reason", status.optString("status"));
++                throw new IOException("Tidak bisa diputar: " + reason);
++            }
++            JSONObject data = res.optJSONObject("streamingData");
++            JSONArray formats = data == null ? null : data.optJSONArray("adaptiveFormats");
++            if (formats == null) return null;
++            String best = null;
++            long bestLength = 0;
++            int bestRate = -1;
++            for (int i = 0; i < formats.length(); i++) {
++                JSONObject f = formats.optJSONObject(i);
++                if (f == null) continue;
++                String mime = f.optString("mimeType", "");
++                String url = f.optString("url", "");
++                // m4a (AAC) paling aman untuk MediaPlayer bawaan Android
++                if (url.isEmpty() || !mime.startsWith("audio/mp4")) continue;
++                int rate = f.optInt("bitrate", 0);
++                if (rate > bestRate) {
++                    bestRate = rate;
++                    best = url;
++                    bestLength = f.optLong("contentLength", 0);
++                }
++            }
++            return best == null ? null : new Stream(best, ua, bestLength);
++        } catch (JSONException e) {
++            throw new IOException("Respons pemutaran tidak dikenali", e);
++        }
++    }
++
++    /**
++     * Unduh audio ke [target] per potongan 1 MB. YouTube membatasi permintaan yang tidak berpotongan,
++     * sehingga pemutar bawaan Android sering menggantung kalau membuka URL-nya langsung.
++     */
++    public static void download(Stream s, java.io.File target) throws IOException {
++        java.io.File dir = target.getParentFile();
++        if (dir != null) dir.mkdirs();
++        java.io.File part = new java.io.File(target.getPath() + ".part");
++        final long chunk = 1024 * 1024;
++        long pos = 0;
++        long total = s.length;
++        try (OutputStream out = new java.io.FileOutputStream(part)) {
++            byte[] buf = new byte[16384];
++            while (total <= 0 || pos < total) {
++                long end = pos + chunk - 1;
++                if (total > 0 && end >= total) end = total - 1;
++                String url = s.url + (s.url.contains("?") ? "&" : "?") + "range=" + pos + "-" + end;
++                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
++                try {
++                    c.setConnectTimeout(TIMEOUT_MS);
++                    c.setReadTimeout(TIMEOUT_MS);
++                    c.setRequestProperty("User-Agent", s.userAgent);
++                    c.setRequestProperty("Range", "bytes=" + pos + "-" + end);
++                    int code = c.getResponseCode();
++                    if (code == 416 && total <= 0) break;
++                    if (code / 100 != 2) throw new IOException("Server audio menjawab HTTP " + code);
++                    long got = 0;
++                    try (InputStream in = c.getInputStream()) {
++                        int n;
++                        while ((n = in.read(buf)) > 0) {
++                            out.write(buf, 0, n);
++                            got += n;
++                        }
++                    }
++                    if (got == 0) break;
++                    pos += got;
++                    if (total <= 0 && got < chunk) break;
++                } finally {
++                    c.disconnect();
++                }
++            }
++        } catch (IOException e) {
++            part.delete();
++            throw e;
++        }
++        if (pos == 0) {
++            part.delete();
++            throw new IOException("Audio kosong");
++        }
++        if (!part.renameTo(target)) throw new IOException("Gagal menyimpan audio");
++    }
++
++    // ------------------------------------------------------------------ HTTP
++
++    private static String post(String address, String body, String userAgent, String origin) throws IOException {
++        HttpURLConnection conn = (HttpURLConnection) new URL(address).openConnection();
++        try {
++            conn.setRequestMethod("POST");
++            conn.setConnectTimeout(TIMEOUT_MS);
++            conn.setReadTimeout(TIMEOUT_MS);
++            conn.setDoOutput(true);
++            conn.setRequestProperty("Content-Type", "application/json");
++            conn.setRequestProperty("User-Agent", userAgent);
++            if (origin != null) {
++                conn.setRequestProperty("Origin", origin);
++                conn.setRequestProperty("Referer", origin + "/");
++            }
++            try (OutputStream out = conn.getOutputStream()) {
++                out.write(body.getBytes(StandardCharsets.UTF_8));
++            }
++            int code = conn.getResponseCode();
++            if (code / 100 != 2) throw new IOException("Server menjawab HTTP " + code);
++            try (InputStream in = conn.getInputStream()) {
++                ByteArrayOutputStream bos = new ByteArrayOutputStream();
++                byte[] buf = new byte[8192];
++                int n;
++                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
++                return new String(bos.toByteArray(), StandardCharsets.UTF_8);
++            }
++        } finally {
++            conn.disconnect();
++        }
++    }
++}
+diff --git a/app_mojo/src/main/res/drawable-nodpi/ic_song_note.png b/app_mojo/src/main/res/drawable-nodpi/ic_song_note.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..60b0ff27a870de7e4c8cf6e5a0677789e005f8eb
+GIT binary patch
+literal 9376
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/app_mojo/src/main/res/drawable/ic_music_history.xml b/app_mojo/src/main/res/drawable/ic_music_history.xml
+new file mode 100644
+index 0000000..1830a85
+--- /dev/null
++++ b/app_mojo/src/main/res/drawable/ic_music_history.xml
+@@ -0,0 +1,9 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M13,3c-4.97,0 -9,4.03 -9,9H1l3.89,3.89 0.07,0.14L9,12H6c0,-3.87 3.13,-7 7,-7s7,3.13 7,7 -3.13,7 -7,7c-1.93,0 -3.68,-0.79 -4.94,-2.06l-1.42,1.42C8.27,19.99 10.51,21 13,21c4.97,0 9,-4.03 9,-9s-4.03,-9 -9,-9zM12,8v5l4.28,2.54 0.72,-1.21 -3.5,-2.08V8H12z" />
++</vector>
+diff --git a/app_mojo/src/main/res/drawable/ic_music_next.xml b/app_mojo/src/main/res/drawable/ic_music_next.xml
+new file mode 100644
+index 0000000..f944704
+--- /dev/null
++++ b/app_mojo/src/main/res/drawable/ic_music_next.xml
+@@ -0,0 +1,9 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M6,18l8.5,-6L6,6v12zM16,6v12h2V6h-2z" />
++</vector>
+diff --git a/app_mojo/src/main/res/drawable/ic_music_note.xml b/app_mojo/src/main/res/drawable/ic_music_note.xml
+new file mode 100644
+index 0000000..6200ba2
+--- /dev/null
++++ b/app_mojo/src/main/res/drawable/ic_music_note.xml
+@@ -0,0 +1,9 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z" />
++</vector>
+diff --git a/app_mojo/src/main/res/drawable/ic_music_pause.xml b/app_mojo/src/main/res/drawable/ic_music_pause.xml
+new file mode 100644
+index 0000000..08e55f7
+--- /dev/null
++++ b/app_mojo/src/main/res/drawable/ic_music_pause.xml
+@@ -0,0 +1,9 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M6,19h4V5H6v14zM14,5v14h4V5h-4z" />
++</vector>
+diff --git a/app_mojo/src/main/res/drawable/ic_music_play.xml b/app_mojo/src/main/res/drawable/ic_music_play.xml
+new file mode 100644
+index 0000000..ecb7c2f
+--- /dev/null
++++ b/app_mojo/src/main/res/drawable/ic_music_play.xml
+@@ -0,0 +1,9 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M8,5v14l11,-7z" />
++</vector>
+diff --git a/app_mojo/src/main/res/drawable/ic_music_prev.xml b/app_mojo/src/main/res/drawable/ic_music_prev.xml
+new file mode 100644
+index 0000000..8aaca96
+--- /dev/null
++++ b/app_mojo/src/main/res/drawable/ic_music_prev.xml
+@@ -0,0 +1,9 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M6,6h2v12H6zM9.5,12l8.5,6V6z" />
++</vector>
+diff --git a/app_mojo/src/main/res/drawable/ic_music_repeat.xml b/app_mojo/src/main/res/drawable/ic_music_repeat.xml
+new file mode 100644
+index 0000000..9f2b2e7
+--- /dev/null
++++ b/app_mojo/src/main/res/drawable/ic_music_repeat.xml
+@@ -0,0 +1,9 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M7,7h10v3l4,-4 -4,-4v3H5v6h2V7zM17,17H7v-3l-4,4 4,4v-3h12v-6h-2v4z" />
++</vector>

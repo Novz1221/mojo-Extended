@@ -1,6 +1,6 @@
 diff --git a/app_mojo/src/main/java/git/artdeell/mojo/social/MusicPanel.java b/app_mojo/src/main/java/git/artdeell/mojo/social/MusicPanel.java
 new file mode 100644
-index 0000000..41f2110
+index 0000000..c1f6fb5
 --- /dev/null
 +++ b/app_mojo/src/main/java/git/artdeell/mojo/social/MusicPanel.java
 @@ -0,0 +1,491 @@
@@ -212,7 +212,7 @@ index 0000000..41f2110
 +            artist.setText(player.error());
 +        } else {
 +            artist.setTextColor(C_SUB);
-+            if (player.isLoading()) artist.setText("Memuat…");
++            if (player.isLoading()) artist.setText(player.stage().isEmpty() ? "Memuat…" : player.stage());
 +            else artist.setText(t != null ? t.artist : "Ketuk tombol cari untuk memilih lagu");
 +        }
 +        String thumb = t != null ? YouTubeMusicApi.resize(t.thumb, 544) : "";
@@ -623,35 +623,38 @@ index 0000000..4d9291a
 +}
 diff --git a/app_mojo/src/main/java/git/artdeell/mojo/social/music/MusicPlayer.java b/app_mojo/src/main/java/git/artdeell/mojo/social/music/MusicPlayer.java
 new file mode 100644
-index 0000000..ad3a296
+index 0000000..a16e2d5
 --- /dev/null
 +++ b/app_mojo/src/main/java/git/artdeell/mojo/social/music/MusicPlayer.java
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,264 @@
 +package git.artdeell.mojo.social.music;
 +
 +import android.content.Context;
 +import android.media.AudioAttributes;
 +import android.media.MediaPlayer;
-+import android.net.Uri;
 +import android.os.Handler;
 +import android.os.Looper;
 +
 +import git.artdeell.mojo.MojoApplication;
 +
++import java.io.File;
 +import java.util.ArrayList;
-+import java.util.HashMap;
++import java.util.Arrays;
++import java.util.Comparator;
 +import java.util.List;
-+import java.util.Map;
 +import java.util.concurrent.CopyOnWriteArrayList;
 +
 +/**
 + * Pemutar musik tunggal untuk satu proses game. Tetap berbunyi saat panel musik ditutup.
-+ * Semua callback dan perubahan status terjadi di main thread.
++ * Lagu diunduh dulu ke cache lalu diputar dari file lokal. Semua perubahan status terjadi di main thread.
 + */
 +public final class MusicPlayer {
 +    public interface Listener {
 +        void onChanged();
 +    }
++
++    private static final long PREPARE_TIMEOUT_MS = 15000;
++    private static final int CACHE_FILES = 15;
 +
 +    private static MusicPlayer instance;
 +
@@ -668,7 +671,7 @@ index 0000000..ad3a296
 +    private int index = -1;
 +    private int generation;
 +    private boolean repeat, loading, playing;
-+    private String error;
++    private String error, stage = "";
 +
 +    private MusicPlayer(Context app) {
 +        this.app = app;
@@ -704,6 +707,11 @@ index 0000000..ad3a296
 +
 +    public String error() {
 +        return error;
++    }
++
++    /** Tahap yang sedang berjalan saat memuat, misalnya "Mengunduh lagu…". */
++    public String stage() {
++        return stage;
 +    }
 +
 +    /** Putar lagu ke-[start] dari daftar hasil pencarian; lagu berikutnya mengikuti daftar itu. */
@@ -763,6 +771,14 @@ index 0000000..ad3a296
 +        changed();
 +    }
 +
++    private void setStage(int my, String text) {
++        main.post(() -> {
++            if (my != generation) return;
++            stage = text;
++            changed();
++        });
++    }
++
 +    private void playIndex(int i) {
 +        final int my = ++generation;
 +        index = i;
@@ -771,12 +787,22 @@ index 0000000..ad3a296
 +        loading = true;
 +        playing = false;
 +        error = null;
++        stage = "Mengambil tautan lagu…";
 +        changed();
 +        MojoApplication.sExecutorService.execute(() -> {
 +            try {
-+                YouTubeMusicApi.Stream s = YouTubeMusicApi.resolve(track.id);
++                File dir = new File(app.getCacheDir(), "music");
++                File file = new File(dir, track.id.replaceAll("[^A-Za-z0-9_-]", "_") + ".m4a");
++                if (!file.isFile() || file.length() == 0) {
++                    YouTubeMusicApi.Stream s = YouTubeMusicApi.resolve(track.id);
++                    if (my != generation) return;
++                    setStage(my, "Mengunduh lagu…");
++                    YouTubeMusicApi.download(s, file);
++                    prune(dir);
++                }
++                if (my != generation) return;
 +                main.post(() -> {
-+                    if (my == generation) start(s, my);
++                    if (my == generation) start(file, my);
 +                });
 +            } catch (Exception e) {
 +                main.post(() -> {
@@ -787,17 +813,17 @@ index 0000000..ad3a296
 +        });
 +    }
 +
-+    private void start(YouTubeMusicApi.Stream s, int my) {
++    private void start(File file, int my) {
 +        try {
++            stage = "Menyiapkan audio…";
++            changed();
 +            MediaPlayer m = new MediaPlayer();
 +            mp = m;
 +            m.setAudioAttributes(new AudioAttributes.Builder()
 +                    .setUsage(AudioAttributes.USAGE_MEDIA)
 +                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
 +                    .build());
-+            Map<String, String> headers = new HashMap<>();
-+            headers.put("User-Agent", s.userAgent);
-+            m.setDataSource(app, Uri.parse(s.url), headers);
++            m.setDataSource(file.getAbsolutePath());
 +            m.setLooping(repeat);
 +            m.setOnPreparedListener(p -> {
 +                if (my != generation) {
@@ -819,10 +845,19 @@ index 0000000..ad3a296
 +                }
 +            });
 +            m.setOnErrorListener((p, what, extra) -> {
-+                if (my == generation) fail("Gagal memutar lagu (" + what + ")");
++                if (my == generation) {
++                    file.delete();
++                    fail("Gagal memutar lagu (kode " + what + ", " + extra + ")");
++                }
 +                return true;
 +            });
 +            m.prepareAsync();
++            main.postDelayed(() -> {
++                if (my == generation && loading) {
++                    file.delete();
++                    fail("Waktu habis saat menyiapkan audio");
++                }
++            }, PREPARE_TIMEOUT_MS);
 +        } catch (Exception e) {
 +            fail("Gagal memutar lagu");
 +        }
@@ -846,6 +881,14 @@ index 0000000..ad3a296
 +            m.setOnErrorListener(null);
 +            m.release();
 +        } catch (Exception ignored) { }
++    }
++
++    /** Simpan hanya beberapa lagu terakhir di cache. */
++    private static void prune(File dir) {
++        File[] files = dir.listFiles((d, name) -> name.endsWith(".m4a"));
++        if (files == null || files.length <= CACHE_FILES) return;
++        Arrays.sort(files, Comparator.comparingLong(File::lastModified));
++        for (int i = 0; i < files.length - CACHE_FILES; i++) files[i].delete();
 +    }
 +}
 diff --git a/app_mojo/src/main/java/git/artdeell/mojo/social/music/MusicTrack.java b/app_mojo/src/main/java/git/artdeell/mojo/social/music/MusicTrack.java
@@ -876,10 +919,10 @@ index 0000000..81c4c82
 +}
 diff --git a/app_mojo/src/main/java/git/artdeell/mojo/social/music/YouTubeMusicApi.java b/app_mojo/src/main/java/git/artdeell/mojo/social/music/YouTubeMusicApi.java
 new file mode 100644
-index 0000000..776dea9
+index 0000000..4f5abb2
 --- /dev/null
 +++ b/app_mojo/src/main/java/git/artdeell/mojo/social/music/YouTubeMusicApi.java
-@@ -0,0 +1,302 @@
+@@ -0,0 +1,359 @@
 +package git.artdeell.mojo.social.music;
 +
 +import org.json.JSONArray;
@@ -930,10 +973,13 @@ index 0000000..776dea9
 +    public static final class Stream {
 +        public final String url;
 +        public final String userAgent;
++        /** Ukuran file dalam byte, 0 kalau tidak diketahui. */
++        public final long length;
 +
-+        Stream(String url, String userAgent) {
++        Stream(String url, String userAgent, long length) {
 +            this.url = url;
 +            this.userAgent = userAgent;
++            this.length = length;
 +        }
 +    }
 +
@@ -1130,6 +1176,7 @@ index 0000000..776dea9
 +            JSONArray formats = data == null ? null : data.optJSONArray("adaptiveFormats");
 +            if (formats == null) return null;
 +            String best = null;
++            long bestLength = 0;
 +            int bestRate = -1;
 +            for (int i = 0; i < formats.length(); i++) {
 +                JSONObject f = formats.optJSONObject(i);
@@ -1142,12 +1189,65 @@ index 0000000..776dea9
 +                if (rate > bestRate) {
 +                    bestRate = rate;
 +                    best = url;
++                    bestLength = f.optLong("contentLength", 0);
 +                }
 +            }
-+            return best == null ? null : new Stream(best, ua);
++            return best == null ? null : new Stream(best, ua, bestLength);
 +        } catch (JSONException e) {
 +            throw new IOException("Respons pemutaran tidak dikenali", e);
 +        }
++    }
++
++    /**
++     * Unduh audio ke [target] per potongan 1 MB. YouTube membatasi permintaan yang tidak berpotongan,
++     * sehingga pemutar bawaan Android sering menggantung kalau membuka URL-nya langsung.
++     */
++    public static void download(Stream s, java.io.File target) throws IOException {
++        java.io.File dir = target.getParentFile();
++        if (dir != null) dir.mkdirs();
++        java.io.File part = new java.io.File(target.getPath() + ".part");
++        final long chunk = 1024 * 1024;
++        long pos = 0;
++        long total = s.length;
++        try (OutputStream out = new java.io.FileOutputStream(part)) {
++            byte[] buf = new byte[16384];
++            while (total <= 0 || pos < total) {
++                long end = pos + chunk - 1;
++                if (total > 0 && end >= total) end = total - 1;
++                String url = s.url + (s.url.contains("?") ? "&" : "?") + "range=" + pos + "-" + end;
++                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
++                try {
++                    c.setConnectTimeout(TIMEOUT_MS);
++                    c.setReadTimeout(TIMEOUT_MS);
++                    c.setRequestProperty("User-Agent", s.userAgent);
++                    c.setRequestProperty("Range", "bytes=" + pos + "-" + end);
++                    int code = c.getResponseCode();
++                    if (code == 416 && total <= 0) break;
++                    if (code / 100 != 2) throw new IOException("Server audio menjawab HTTP " + code);
++                    long got = 0;
++                    try (InputStream in = c.getInputStream()) {
++                        int n;
++                        while ((n = in.read(buf)) > 0) {
++                            out.write(buf, 0, n);
++                            got += n;
++                        }
++                    }
++                    if (got == 0) break;
++                    pos += got;
++                    if (total <= 0 && got < chunk) break;
++                } finally {
++                    c.disconnect();
++                }
++            }
++        } catch (IOException e) {
++            part.delete();
++            throw e;
++        }
++        if (pos == 0) {
++            part.delete();
++            throw new IOException("Audio kosong");
++        }
++        if (!part.renameTo(target)) throw new IOException("Gagal menyimpan audio");
 +    }
 +
 +    // ------------------------------------------------------------------ HTTP
