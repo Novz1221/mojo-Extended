@@ -60,15 +60,6 @@ jobs:
           gradle :app_mojo:bundleFullGplay
           mv app_mojo/build/outputs/bundle/fullGplay/app_mojo-full-gplay.aab out/app-gplay.aab
 
-      - name: Build Debug .apk
-        run: |
-          # Build the launcher
-          gradle :app_mojo:assembleFullDebug
-          # APKs are split per ABI, so the file names contain the architecture
-          d=app_mojo/build/outputs/apk/full/debug
-          mv "$(ls $d/*arm64-v8a*.apk | head -n1)" out/app-debug-full-arm64-v8a.apk
-          mv "$(ls $d/*armeabi-v7a*.apk | head -n1)" out/app-debug-full-armeabi-v7a.apk
-
       - name: Build Debug .apk (No runtime)
         run: |
           gradle :app_mojo:assembleNoruntimeDebug

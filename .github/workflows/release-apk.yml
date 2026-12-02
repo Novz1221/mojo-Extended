@@ -1,4 +1,4 @@
-name: Release APK (arm64 + arm32)
+name: Release APK (arm64 + arm32, no runtime)
 
 on:
   workflow_dispatch:
@@ -48,7 +48,7 @@ jobs:
       - name: Build arm64 and arm32 APKs
         env:
           MOJO_VERSION_NAME: ${{ inputs.version_name }}
-        run: gradle :app_mojo:assembleFullDebug
+        run: gradle :app_mojo:assembleNoruntimeDebug
 
       - name: Prepare changelog
         env:
@@ -70,7 +70,7 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
-          dir=app_mojo/build/outputs/apk/full/debug
+          dir=app_mojo/build/outputs/apk/noruntime/debug
           cp "$(ls $dir/*arm64-v8a*.apk | head -n1)" out/MojoExtended-arm64-v8a.apk
           cp "$(ls $dir/*armeabi-v7a*.apk | head -n1)" out/MojoExtended-armeabi-v7a.apk
           python3 - <<'PY'
