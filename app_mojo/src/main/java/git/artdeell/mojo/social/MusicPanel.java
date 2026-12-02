@@ -206,7 +206,7 @@ public final class MusicPanel {
             artist.setText(player.error());
         } else {
             artist.setTextColor(C_SUB);
-            if (player.isLoading()) artist.setText("Memuat…");
+            if (player.isLoading()) artist.setText(player.stage().isEmpty() ? "Memuat…" : player.stage());
             else artist.setText(t != null ? t.artist : "Ketuk tombol cari untuk memilih lagu");
         }
         String thumb = t != null ? YouTubeMusicApi.resize(t.thumb, 544) : "";

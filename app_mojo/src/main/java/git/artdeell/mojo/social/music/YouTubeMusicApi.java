@@ -48,10 +48,13 @@ public final class YouTubeMusicApi {
     public static final class Stream {
         public final String url;
         public final String userAgent;
+        /** Ukuran file dalam byte, 0 kalau tidak diketahui. */
+        public final long length;
 
-        Stream(String url, String userAgent) {
+        Stream(String url, String userAgent, long length) {
             this.url = url;
             this.userAgent = userAgent;
+            this.length = length;
         }
     }
 
@@ -248,6 +251,7 @@ public final class YouTubeMusicApi {
             JSONArray formats = data == null ? null : data.optJSONArray("adaptiveFormats");
             if (formats == null) return null;
             String best = null;
+            long bestLength = 0;
             int bestRate = -1;
             for (int i = 0; i < formats.length(); i++) {
                 JSONObject f = formats.optJSONObject(i);
@@ -260,12 +264,65 @@ public final class YouTubeMusicApi {
                 if (rate > bestRate) {
                     bestRate = rate;
                     best = url;
+                    bestLength = f.optLong("contentLength", 0);
                 }
             }
-            return best == null ? null : new Stream(best, ua);
+            return best == null ? null : new Stream(best, ua, bestLength);
         } catch (JSONException e) {
             throw new IOException("Respons pemutaran tidak dikenali", e);
         }
+    }
+
+    /**
+     * Unduh audio ke [target] per potongan 1 MB. YouTube membatasi permintaan yang tidak berpotongan,
+     * sehingga pemutar bawaan Android sering menggantung kalau membuka URL-nya langsung.
+     */
+    public static void download(Stream s, java.io.File target) throws IOException {
+        java.io.File dir = target.getParentFile();
+        if (dir != null) dir.mkdirs();
+        java.io.File part = new java.io.File(target.getPath() + ".part");
+        final long chunk = 1024 * 1024;
+        long pos = 0;
+        long total = s.length;
+        try (OutputStream out = new java.io.FileOutputStream(part)) {
+            byte[] buf = new byte[16384];
+            while (total <= 0 || pos < total) {
+                long end = pos + chunk - 1;
+                if (total > 0 && end >= total) end = total - 1;
+                String url = s.url + (s.url.contains("?") ? "&" : "?") + "range=" + pos + "-" + end;
+                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                try {
+                    c.setConnectTimeout(TIMEOUT_MS);
+                    c.setReadTimeout(TIMEOUT_MS);
+                    c.setRequestProperty("User-Agent", s.userAgent);
+                    c.setRequestProperty("Range", "bytes=" + pos + "-" + end);
+                    int code = c.getResponseCode();
+                    if (code == 416 && total <= 0) break;
+                    if (code / 100 != 2) throw new IOException("Server audio menjawab HTTP " + code);
+                    long got = 0;
+                    try (InputStream in = c.getInputStream()) {
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            out.write(buf, 0, n);
+                            got += n;
+                        }
+                    }
+                    if (got == 0) break;
+                    pos += got;
+                    if (total <= 0 && got < chunk) break;
+                } finally {
+                    c.disconnect();
+                }
+            }
+        } catch (IOException e) {
+            part.delete();
+            throw e;
+        }
+        if (pos == 0) {
+            part.delete();
+            throw new IOException("Audio kosong");
+        }
+        if (!part.renameTo(target)) throw new IOException("Gagal menyimpan audio");
     }
 
     // ------------------------------------------------------------------ HTTP
