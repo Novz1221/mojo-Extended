@@ -160,21 +160,7 @@ public final class GameDownloadPanel {
     }
 
     private static String detectGameVersion(String versionId) {
-        if (versionId == null) return null;
-        try {
-            // versi loader (fabric/forge) menyimpan versi Minecraft aslinya di "inheritsFrom"
-            JVersionList.Version info = Tools.getVersionInfo(versionId, true);
-            if (info != null) {
-                String candidate = Tools.isValidString(info.inheritsFrom) ? info.inheritsFrom : info.id;
-                if (Tools.isValidString(candidate) && !candidate.toLowerCase(Locale.ROOT).contains("loader")) return candidate;
-            }
-        } catch (Throwable ignored) { }
-        Matcher matcher = VERSION_TOKEN.matcher(versionId);
-        while (matcher.find()) {
-            String token = matcher.group();
-            if (!token.startsWith("0.")) return token; // "0.x.y" biasanya versi loader, bukan Minecraft
-        }
-        return null;
+        return git.artdeell.mojo.utils.GameVersions.detect(versionId);
     }
 
     private void updateStatus() {

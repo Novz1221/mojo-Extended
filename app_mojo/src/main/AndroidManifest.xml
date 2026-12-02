@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- SimpleFPEWrapper (SFPEW) minSdk-nya 26; dipakai hanya di Android 8+ (Vulkan/MobileGlues juga butuh itu) -->
+    <uses-sdk tools:overrideLibrary="top.mobilegl.simplefpewrapper" />
+
     <uses-feature android:glEsVersion="0x00020000" />
     <uses-feature
         android:name="android.hardware.type.pc"
