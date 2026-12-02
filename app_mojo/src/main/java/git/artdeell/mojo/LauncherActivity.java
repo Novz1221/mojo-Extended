@@ -176,6 +176,7 @@ public class LauncherActivity extends BaseActivity {
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(ContextCompat.getColor(this, R.color.m3_bg));
         bindViews();
+        git.artdeell.mojo.utils.LoadingScreenStyle.showSplash(this);
         mRequestPermissionLauncher = this.registerForActivityResult(
                 new ActivityResultContracts.RequestPermission(),
                 isAllowed -> {

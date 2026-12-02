@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pref_loading_category">Layar loading</string>
+    <string name="pref_loading_splash_title">Splash saat app dibuka</string>
+    <string name="pref_loading_splash_summary">Tampilkan layar pembuka singkat setiap kali launcher dibuka.</string>
+    <string name="pref_loading_bg_title">Latar layar loading</string>
+    <string name="pref_loading_color_title">Warna latar</string>
+    <string name="pref_loading_color_dialog">Kode warna, contoh #1E1E2E</string>
+    <string name="pref_loading_image_pick_title">Pilih gambar latar</string>
+    <string name="pref_loading_image_pick_summary">Dipakai di splash dan layar loading game. Gambar otomatis dikecilkan supaya hemat RAM.</string>
+    <string name="pref_loading_image_clear_title">Hapus gambar latar</string>
+    <string name="pref_loading_text_title">Teks judul</string>
+    <string name="pref_loading_text_summary">Kosongkan untuk memakai teks bawaan.</string>
+    <string name="pref_loading_warning_title">Tampilkan teks peringatan</string>
+    <string name="pref_loading_warning_summary">Teks kecil di layar loading game: kalau macet di sini, game mungkin crash.</string>
+    <string name="pref_loading_image_saved">Gambar latar disimpan.</string>
+    <string name="pref_loading_image_failed">Gagal membaca gambar itu.</string>
+    <string name="pref_loading_image_cleared">Gambar latar dihapus.</string>
+    <string name="pref_loading_color_invalid">Kode warna tidak valid. Contoh: #1E1E2E</string>
+</resources>

@@ -402,6 +402,7 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
         mDrawerPullButton = findViewById(R.id.drawer_button);
         mHotbarView = findViewById(R.id.hotbar_view);
         mLoadingScreen = findViewById(R.id.main_loading_screen);
+        if(mLoadingScreen != null) git.artdeell.mojo.utils.LoadingScreenStyle.applyGameLoading(mLoadingScreen);
     }
 
     @Override
@@ -635,6 +636,7 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
                 .alpha(0f)
                 .setDuration(300)
                 .withEndAction(() -> {
+                    git.artdeell.mojo.utils.LoadingScreenStyle.release(mLoadingScreen);
                     ((ViewGroup) mLoadingScreen.getParent()).removeView(mLoadingScreen);
                     mLoadingScreen = null;
                 })
