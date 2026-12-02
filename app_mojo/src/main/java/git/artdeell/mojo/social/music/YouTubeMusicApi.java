@@ -1,0 +1,302 @@
+package git.artdeell.mojo.social.music;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * Klien kecil untuk YouTube Music: cari lagu dan ambil URL audio.
+ *
+ * Memakai API InnerTube yang tidak resmi (sama dengan yang dipakai Muzza). Google bisa mengubahnya
+ * kapan saja; kalau pencarian atau pemutaran mendadak gagal, perbarui nilai di blok KONFIGURASI.
+ * Pemutaran memakai klien Android VR / iOS yang memberi URL langsung tanpa token PO.
+ */
+public final class YouTubeMusicApi {
+    // ============================== KONFIGURASI (perbarui di sini kalau YouTube berubah) ==============================
+    private static final String SEARCH_URL = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false";
+    private static final String PLAYER_URL = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false";
+    /** Filter "Lagu" (sama dengan YouTube.SearchFilter.FILTER_SONG di Muzza). */
+    private static final String FILTER_SONG = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
+    private static final String WEB_REMIX_VERSION = "1.20250310.01.00";
+    private static final String WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
+
+    private static final String VR_VERSION = "1.61.48";
+    private static final String VR_UA = "com.google.android.apps.youtube.vr.oculus/" + VR_VERSION
+            + " (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
+    private static final String IOS_VERSION = "20.10.4";
+    private static final String IOS_UA = "com.google.ios.youtube/" + IOS_VERSION
+            + " (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+    // ==================================================================================================================
+
+    private static final Pattern DURATION = Pattern.compile("^\\d{1,2}(:\\d{2}){1,2}$");
+    private static final int TIMEOUT_MS = 12000;
+
+    /** URL audio yang siap diputar beserta User-Agent yang wajib dikirim ke server. */
+    public static final class Stream {
+        public final String url;
+        public final String userAgent;
+
+        Stream(String url, String userAgent) {
+            this.url = url;
+            this.userAgent = userAgent;
+        }
+    }
+
+    private YouTubeMusicApi() {}
+
+    // ------------------------------------------------------------------ pencarian
+
+    public static List<MusicTrack> search(String query) throws IOException {
+        try {
+            JSONObject client = new JSONObject()
+                    .put("clientName", "WEB_REMIX")
+                    .put("clientVersion", WEB_REMIX_VERSION)
+                    .put("hl", "en")
+                    .put("gl", "US");
+            JSONObject body = new JSONObject()
+                    .put("context", new JSONObject().put("client", client))
+                    .put("query", query)
+                    .put("params", FILTER_SONG);
+            String json = post(SEARCH_URL, body.toString(), WEB_UA, "https://music.youtube.com");
+            List<JSONObject> items = new ArrayList<>();
+            collect(new JSONObject(json), "musicResponsiveListItemRenderer", items);
+            List<MusicTrack> out = new ArrayList<>();
+            Set<String> seen = new HashSet<>();
+            for (JSONObject item : items) {
+                MusicTrack t = parseItem(item);
+                if (t != null && seen.add(t.id)) out.add(t);
+            }
+            return out;
+        } catch (JSONException e) {
+            throw new IOException("Respons pencarian tidak dikenali", e);
+        }
+    }
+
+    /** Cari semua objek dengan key tertentu di mana pun posisinya, supaya tahan perubahan susunan JSON. */
+    private static void collect(Object node, String key, List<JSONObject> out) {
+        if (node instanceof JSONObject) {
+            JSONObject o = (JSONObject) node;
+            java.util.Iterator<String> it = o.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                Object v = o.opt(k);
+                if (k.equals(key) && v instanceof JSONObject) out.add((JSONObject) v);
+                else collect(v, key, out);
+            }
+        } else if (node instanceof JSONArray) {
+            JSONArray a = (JSONArray) node;
+            for (int i = 0; i < a.length(); i++) collect(a.opt(i), key, out);
+        }
+    }
+
+    private static MusicTrack parseItem(JSONObject item) {
+        String id = item.optJSONObject("playlistItemData") != null
+                ? item.optJSONObject("playlistItemData").optString("videoId", "") : "";
+        if (id.isEmpty()) {
+            List<JSONObject> watch = new ArrayList<>();
+            collect(item, "watchEndpoint", watch);
+            for (JSONObject w : watch) {
+                String v = w.optString("videoId", "");
+                if (!v.isEmpty()) {
+                    id = v;
+                    break;
+                }
+            }
+        }
+        if (id.isEmpty()) return null;
+
+        JSONArray columns = item.optJSONArray("flexColumns");
+        if (columns == null || columns.length() == 0) return null;
+        String title = joinRuns(runs(columns.optJSONObject(0)), false);
+        if (title.isEmpty()) return null;
+
+        String artist = "", duration = "";
+        if (columns.length() > 1) {
+            JSONArray runs = runs(columns.optJSONObject(1));
+            List<String> artists = new ArrayList<>();
+            List<String> plain = new ArrayList<>();
+            for (int i = 0; runs != null && i < runs.length(); i++) {
+                JSONObject run = runs.optJSONObject(i);
+                if (run == null) continue;
+                String text = run.optString("text", "").trim();
+                if (text.isEmpty() || text.equals("•")) continue;
+                if (DURATION.matcher(text).matches()) {
+                    duration = text;
+                    continue;
+                }
+                plain.add(text);
+                String page = pageType(run);
+                if (page.contains("ARTIST")) artists.add(text);
+            }
+            if (!artists.isEmpty()) artist = join(artists);
+            else if (plain.size() > 1) artist = plain.get(1);
+            else if (!plain.isEmpty()) artist = plain.get(0);
+        }
+        return new MusicTrack(id, title, artist, thumbnail(item), duration);
+    }
+
+    private static JSONArray runs(JSONObject column) {
+        if (column == null) return null;
+        JSONObject r = column.optJSONObject("musicResponsiveListItemFlexColumnRenderer");
+        if (r == null) return null;
+        JSONObject text = r.optJSONObject("text");
+        return text == null ? null : text.optJSONArray("runs");
+    }
+
+    private static String joinRuns(JSONArray runs, boolean all) {
+        if (runs == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < runs.length(); i++) {
+            JSONObject run = runs.optJSONObject(i);
+            if (run == null) continue;
+            sb.append(run.optString("text", ""));
+            if (!all) break;
+        }
+        return sb.toString().trim();
+    }
+
+    private static String pageType(JSONObject run) {
+        JSONObject nav = run.optJSONObject("navigationEndpoint");
+        JSONObject browse = nav == null ? null : nav.optJSONObject("browseEndpoint");
+        JSONObject cfg = browse == null ? null : browse.optJSONObject("browseEndpointContextSupportedConfigs");
+        JSONObject music = cfg == null ? null : cfg.optJSONObject("browseEndpointContextMusicConfig");
+        return music == null ? "" : music.optString("pageType", "");
+    }
+
+    private static String join(List<String> parts) {
+        StringBuilder sb = new StringBuilder();
+        for (String p : parts) {
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(p);
+        }
+        return sb.toString();
+    }
+
+    private static String thumbnail(JSONObject item) {
+        JSONObject t = item.optJSONObject("thumbnail");
+        JSONObject r = t == null ? null : t.optJSONObject("musicThumbnailRenderer");
+        JSONObject inner = r == null ? null : r.optJSONObject("thumbnail");
+        JSONArray list = inner == null ? null : inner.optJSONArray("thumbnails");
+        if (list == null || list.length() == 0) return "";
+        JSONObject last = list.optJSONObject(list.length() - 1);
+        return last == null ? "" : last.optString("url", "");
+    }
+
+    /** Ubah ukuran thumbnail googleusercontent (=w60-h60-...) ke ukuran yang diminta. */
+    public static String resize(String url, int px) {
+        if (url == null || url.isEmpty()) return "";
+        return url.replaceAll("=w\\d+-h\\d+", "=w" + px + "-h" + px);
+    }
+
+    // ------------------------------------------------------------------ pemutaran
+
+    /** Ambil URL audio. Mencoba klien Android VR dulu, lalu iOS. */
+    public static Stream resolve(String videoId) throws IOException {
+        IOException last = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            boolean vr = attempt == 0;
+            try {
+                Stream s = resolveWith(videoId, vr);
+                if (s != null) return s;
+            } catch (IOException e) {
+                last = e;
+            }
+        }
+        throw last != null ? last : new IOException("Lagu ini tidak bisa diputar");
+    }
+
+    private static Stream resolveWith(String videoId, boolean vr) throws IOException {
+        try {
+            JSONObject client = new JSONObject().put("hl", "en").put("gl", "US");
+            String ua;
+            if (vr) {
+                client.put("clientName", "ANDROID_VR").put("clientVersion", VR_VERSION)
+                        .put("deviceMake", "Oculus").put("deviceModel", "Quest 3")
+                        .put("osName", "Android").put("osVersion", "12L").put("androidSdkVersion", 32);
+                ua = VR_UA;
+            } else {
+                client.put("clientName", "IOS").put("clientVersion", IOS_VERSION)
+                        .put("deviceMake", "Apple").put("deviceModel", "iPhone16,2")
+                        .put("osName", "iPhone").put("osVersion", "18.3.2.22D82");
+                ua = IOS_UA;
+            }
+            JSONObject body = new JSONObject()
+                    .put("context", new JSONObject().put("client", client))
+                    .put("videoId", videoId)
+                    .put("contentCheckOk", true)
+                    .put("racyCheckOk", true);
+            JSONObject res = new JSONObject(post(PLAYER_URL, body.toString(), ua, null));
+            JSONObject status = res.optJSONObject("playabilityStatus");
+            if (status != null && !"OK".equals(status.optString("status"))) {
+                String reason = status.optString("reason", status.optString("status"));
+                throw new IOException("Tidak bisa diputar: " + reason);
+            }
+            JSONObject data = res.optJSONObject("streamingData");
+            JSONArray formats = data == null ? null : data.optJSONArray("adaptiveFormats");
+            if (formats == null) return null;
+            String best = null;
+            int bestRate = -1;
+            for (int i = 0; i < formats.length(); i++) {
+                JSONObject f = formats.optJSONObject(i);
+                if (f == null) continue;
+                String mime = f.optString("mimeType", "");
+                String url = f.optString("url", "");
+                // m4a (AAC) paling aman untuk MediaPlayer bawaan Android
+                if (url.isEmpty() || !mime.startsWith("audio/mp4")) continue;
+                int rate = f.optInt("bitrate", 0);
+                if (rate > bestRate) {
+                    bestRate = rate;
+                    best = url;
+                }
+            }
+            return best == null ? null : new Stream(best, ua);
+        } catch (JSONException e) {
+            throw new IOException("Respons pemutaran tidak dikenali", e);
+        }
+    }
+
+    // ------------------------------------------------------------------ HTTP
+
+    private static String post(String address, String body, String userAgent, String origin) throws IOException {
+        HttpURLConnection conn = (HttpURLConnection) new URL(address).openConnection();
+        try {
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(TIMEOUT_MS);
+            conn.setReadTimeout(TIMEOUT_MS);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("User-Agent", userAgent);
+            if (origin != null) {
+                conn.setRequestProperty("Origin", origin);
+                conn.setRequestProperty("Referer", origin + "/");
+            }
+            try (OutputStream out = conn.getOutputStream()) {
+                out.write(body.getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            if (code / 100 != 2) throw new IOException("Server menjawab HTTP " + code);
+            try (InputStream in = conn.getInputStream()) {
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+            }
+        } finally {
+            conn.disconnect();
+        }
+    }
+}
