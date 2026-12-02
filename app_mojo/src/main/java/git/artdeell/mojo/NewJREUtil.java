@@ -20,6 +20,10 @@ import git.artdeell.mojo.utils.jre.RuntimeSelectionException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.util.Enumeration;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +31,51 @@ import java.util.Map;
 public class NewJREUtil {
     private static final String DOWNLOAD_URL = "https://mojolauncher.github.io/jre-download/";
     
+    // Java 8 tidak ada di server jre-download, jadi diunduh langsung dari GitHub release (zip berisi
+    // version, universal.tar.xz, dan bin-<arsitektur>.tar.xz: sama seperti yang dibundel varian full).
+    private static final String JRE8_ZIP_URL =
+            "https://github.com/MojoLauncher/android-openjdk-build-multiarch/releases/download/rolling/jre8-pojav.zip";
+    private static final String JRE8_NAME = "Internal";
+
+    private static ZipEntry findZipEntry(ZipFile zip, String name) {
+        Enumeration<? extends ZipEntry> entries = zip.entries();
+        while (entries.hasMoreElements()) {
+            ZipEntry e = entries.nextElement();
+            if (!e.isDirectory() && (e.getName().equals(name) || e.getName().endsWith("/" + name))) return e;
+        }
+        return null;
+    }
+
+    private static void installJre8FromRelease() throws RuntimeSelectionException {
+        File zipCache = null;
+        try {
+            zipCache = File.createTempFile("jre8-install-", ".zip", Tools.DIR_CACHE);
+            DownloadUtils.downloadFileMonitored(JRE8_ZIP_URL, zipCache, new byte[8192],
+                    new DownloaderProgressWrapper(R.string.downloading_java_runtime_uni, ProgressLayout.UNPACK_RUNTIME));
+            try (ZipFile zip = new ZipFile(zipCache)) {
+                ZipEntry universal = findZipEntry(zip, "universal.tar.xz");
+                ZipEntry platform = findZipEntry(zip, "bin-" + archAsString(Tools.DEVICE_ARCHITECTURE) + ".tar.xz");
+                ZipEntry versionEntry = findZipEntry(zip, "version");
+                if (universal == null || platform == null) throw new IOException("Isi jre8-pojav.zip tidak lengkap");
+                String version = versionEntry != null ? Tools.read(zip.getInputStream(versionEntry)).trim() : "jre8";
+                try (InputStream universalIn = zip.getInputStream(universal);
+                     InputStream platformIn = zip.getInputStream(platform)) {
+                    MultiRTUtils.installRuntimeNamedBinpack(universalIn, platformIn, JRE8_NAME, version);
+                }
+                MultiRTUtils.postPrepare(JRE8_NAME);
+                MultiRTUtils.forceReread(JRE8_NAME);
+            }
+        } catch (IOException e) {
+            RuntimeSelectionException ex = new RuntimeSelectionException(RuntimeSelectionException.RUNTIME_STATE_INSTALLATION_FAILED, 8);
+            ex.initCause(e);
+            throw ex;
+        } finally {
+            ProgressLayout.clearProgress(ProgressLayout.UNPACK_RUNTIME);
+            if (zipCache != null && zipCache.isFile()) //noinspection ResultOfMethodCallIgnored
+                zipCache.delete();
+        }
+    }
+
     private static String getRemoteRuntimeVersion(InternalRuntime internalRuntime) throws IOException{
         return DownloadUtils.downloadString(DOWNLOAD_URL+internalRuntime.path+"/version");
     }
@@ -44,8 +93,6 @@ public class NewJREUtil {
     private static void checkInternalRuntime(AssetManager assetManager, InternalRuntime internalRuntime) throws RuntimeSelectionException {
         String remote_runtime_version;
         String installed_runtime_version = MultiRTUtils.readInternalRuntimeVersion(internalRuntime.name);
-        // Java 8 bisa sudah dibundel di APK varian full: cukup diunduh kalau belum terpasang
-        if(internalRuntime == InternalRuntime.JRE_8 && installed_runtime_version != null) return;
         if(installed_runtime_version != null && checkLastUpdateTime(internalRuntime)) return;
         try {
             remote_runtime_version = getRemoteRuntimeVersion(internalRuntime);
@@ -161,6 +208,11 @@ public class NewJREUtil {
         int forcedVersion = (legacy || majorVersion <= 8) ? 8 : (majorVersion <= 17 ? 17 : 0);
         int gameRequiredVersion = forcedVersion != 0 ? forcedVersion : majorVersion;
 
+        // Game butuh Java 8 tapi belum ada runtime 8 sama sekali: unduh dari GitHub release
+        if (forcedVersion == 8 && MultiRTUtils.getExactJreName(8) == null) {
+            installJre8FromRelease();
+        }
+
         Instance instance = Instances.loadSelectedInstance();
         String profileRuntime = Tools.getSelectedRuntime(instance);
         Runtime runtime = MultiRTUtils.read(profileRuntime);
@@ -225,7 +277,6 @@ public class NewJREUtil {
     }
 
     private enum InternalRuntime {
-        JRE_8(8, "Internal", "components/jre"),
         JRE_17(17, "Internal-17", "components/jre-new"),
         JRE_21(21, "Internal-21", "components/jre-21"),
         JRE_25(25, "Internal-25", "components/jre-25");
