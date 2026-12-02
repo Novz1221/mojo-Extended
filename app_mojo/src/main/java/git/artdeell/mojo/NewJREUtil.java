@@ -44,6 +44,8 @@ public class NewJREUtil {
     private static void checkInternalRuntime(AssetManager assetManager, InternalRuntime internalRuntime) throws RuntimeSelectionException {
         String remote_runtime_version;
         String installed_runtime_version = MultiRTUtils.readInternalRuntimeVersion(internalRuntime.name);
+        // Java 8 bisa sudah dibundel di APK varian full: cukup diunduh kalau belum terpasang
+        if(internalRuntime == InternalRuntime.JRE_8 && installed_runtime_version != null) return;
         if(installed_runtime_version != null && checkLastUpdateTime(internalRuntime)) return;
         try {
             remote_runtime_version = getRemoteRuntimeVersion(internalRuntime);
@@ -150,9 +152,14 @@ public class NewJREUtil {
 
     public static void installNewJreIfNeeded(AssetManager assetManager, JVersionList.Version versionInfo) throws IOException, RuntimeSelectionException {
         //Now we have the reliable information to check if our runtime settings are good enough
-        if (versionInfo.javaVersion == null || "jre-legacy".equalsIgnoreCase(versionInfo.javaVersion.component)) return;
+        if (versionInfo.javaVersion == null) return;
 
-        int gameRequiredVersion = versionInfo.javaVersion.majorVersion;
+        // Java 8 (jre-legacy, <= 1.16.5, runtime "Internal" bawaan APK varian full) dan Java 17 (1.17 - 1.20.4) dipaksa memakai runtime yang persis sama,
+        // supaya mod/loader lama tidak crash di Java yang lebih tinggi. 1.20.5+ (Java 21+) tidak terpengaruh.
+        boolean legacy = "jre-legacy".equalsIgnoreCase(versionInfo.javaVersion.component);
+        int majorVersion = versionInfo.javaVersion.majorVersion;
+        int forcedVersion = (legacy || majorVersion <= 8) ? 8 : (majorVersion <= 17 ? 17 : 0);
+        int gameRequiredVersion = forcedVersion != 0 ? forcedVersion : majorVersion;
 
         Instance instance = Instances.loadSelectedInstance();
         String profileRuntime = Tools.getSelectedRuntime(instance);
@@ -161,7 +168,10 @@ public class NewJREUtil {
         // when it matches the game exactly, otherwise a newer default would block downloading the runtime the game needs
         boolean explicitChoice = instance != null && instance.selectedRuntime != null
                 && MultiRTUtils.forceReread(instance.selectedRuntime).versionString != null;
-        if (runtime.javaVersion >= gameRequiredVersion && (explicitChoice || runtime.javaVersion == gameRequiredVersion)) {
+        boolean runtimeOk = forcedVersion != 0
+                ? runtime.javaVersion == forcedVersion
+                : (runtime.javaVersion >= gameRequiredVersion && (explicitChoice || runtime.javaVersion == gameRequiredVersion));
+        if (runtimeOk) {
             // Check whether the selection is an internal runtime
             InternalRuntime internalRuntime = getInternalRuntime(runtime);
             // If it is, check if updates are available from the APK file
@@ -215,6 +225,7 @@ public class NewJREUtil {
     }
 
     private enum InternalRuntime {
+        JRE_8(8, "Internal", "components/jre"),
         JRE_17(17, "Internal-17", "components/jre-new"),
         JRE_21(21, "Internal-21", "components/jre-21"),
         JRE_25(25, "Internal-25", "components/jre-25");
