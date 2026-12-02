@@ -2,17 +2,31 @@ package git.artdeell.mojo.prefs.screens;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Bundle;
+import android.widget.Toast;
+
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
+import androidx.preference.Preference;
 
 import androidx.preference.PreferenceCategory;
 
+import git.artdeell.mojo.MojoApplication;
 import git.artdeell.mojo.R;
 import git.artdeell.mojo.Tools;
+import git.artdeell.mojo.game.CustomCursor;
 import git.artdeell.mojo.prefs.CustomSeekBarPreference;
 import git.artdeell.mojo.prefs.LauncherPreferences;
 
 public class LauncherPreferenceControlFragment extends LauncherPreferenceFragment {
     private boolean mGyroAvailable = false;
+
+    /** Pemilih file untuk kursor kustom (gambar atau animasi). */
+    private final ActivityResultLauncher<String[]> mCursorPicker =
+            registerForActivityResult(new ActivityResultContracts.OpenDocument(), this::importCursor);
+
     @Override
     public void onCreatePreferences(Bundle b, String str) {
         // Get values
@@ -76,7 +90,69 @@ public class LauncherPreferenceControlFragment extends LauncherPreferenceFragmen
                 CustomSeekBarPreference.class);
         gyroSampleRateSeek.setValue(gyroSampleRate);
         gyroSampleRateSeek.setSuffix(" ms");
+        setupCustomCursor();
         computeVisibility();
+    }
+
+    // ---------------------------------------------------------------- Kursor kustom
+
+    private void setupCustomCursor() {
+        Preference cursor = requirePreference("customCursor");
+        updateCursorSummary(cursor);
+        cursor.setOnPreferenceClickListener(p -> {
+            Context context = getContext();
+            if (context == null) return true;
+            if (CustomCursor.currentFile(context) == null) {
+                mCursorPicker.launch(new String[]{"image/*"});
+                return true;
+            }
+            new AlertDialog.Builder(context)
+                    .setTitle(R.string.preference_custom_cursor_title)
+                    .setItems(new CharSequence[]{
+                            getString(R.string.cursor_pick_image),
+                            getString(R.string.cursor_reset_default)
+                    }, (dialog, which) -> {
+                        if (which == 0) {
+                            mCursorPicker.launch(new String[]{"image/*"});
+                        } else {
+                            CustomCursor.clear(context);
+                            updateCursorSummary(cursor);
+                            Toast.makeText(context, R.string.cursor_reset_done, Toast.LENGTH_SHORT).show();
+                        }
+                    })
+                    .show();
+            return true;
+        });
+    }
+
+    private void updateCursorSummary(Preference cursor) {
+        Context context = getContext();
+        String name = context == null ? null : CustomCursor.currentName(context);
+        cursor.setSummary(name == null
+                ? getString(R.string.preference_custom_cursor_summary)
+                : getString(R.string.preference_custom_cursor_current, name));
+    }
+
+    private void importCursor(Uri uri) {
+        final Context context = getContext();
+        if (uri == null || context == null) return;
+        final Context app = context.getApplicationContext();
+        MojoApplication.sExecutorService.execute(() -> {
+            String message;
+            boolean ok = false;
+            try {
+                message = app.getString(R.string.cursor_saved, CustomCursor.importFrom(app, uri));
+                ok = true;
+            } catch (Throwable t) {
+                message = app.getString(R.string.cursor_import_failed, t.getMessage() == null ? t.toString() : t.getMessage());
+            }
+            final String text = message;
+            final boolean success = ok;
+            Tools.runOnUiThread(() -> {
+                Toast.makeText(app, text, Toast.LENGTH_LONG).show();
+                if (success && isAdded()) updateCursorSummary(requirePreference("customCursor"));
+            });
+        });
     }
 
     @Override

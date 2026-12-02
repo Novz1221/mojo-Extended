@@ -11,7 +11,9 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Locale;
 import java.util.TimeZone;
 
@@ -76,6 +78,20 @@ public final class ContentApi {
         public long published;
         public List<String> gameVersions = new ArrayList<>();
         public List<String> loaders = new ArrayList<>();
+        /** Dependensi yang WAJIB (tipe "required"), diisi untuk daftar versi lengkap. */
+        public List<Dependency> dependencies = new ArrayList<>();
+    }
+
+    /** Satu dependensi wajib: Modrinth memberi projectId (dan kadang versionId), CurseForge memberi projectId (modId). */
+    public static class Dependency {
+        public String projectId = "";
+        public String versionId = "";
+    }
+
+    /** Hasil pencarian dependensi: proyeknya + file yang cocok untuk dipasang. */
+    public static class ResolvedDependency {
+        public Item item;
+        public FileVersion file;
     }
 
     public static class Links {
@@ -322,40 +338,57 @@ public final class ContentApi {
         }
     }
 
+    /** @return null kalau versi tidak punya file */
+    private static FileVersion parseModrinthVersion(JsonObject version) {
+        JsonArray files = version.getAsJsonArray("files");
+        if (files == null || files.size() == 0) return null;
+        JsonObject file = files.get(0).getAsJsonObject();
+        for (JsonElement candidate : files) {
+            JsonObject candidateObject = candidate.getAsJsonObject();
+            JsonElement primary = candidateObject.get("primary");
+            if (primary != null && !primary.isJsonNull() && primary.getAsBoolean()) {
+                file = candidateObject;
+                break;
+            }
+        }
+        FileVersion fileVersion = new FileVersion();
+        fileVersion.url = str(file, "url");
+        if (fileVersion.url.isEmpty()) return null;
+        fileVersion.fileName = str(file, "filename");
+        JsonObject hashes = obj(file, "hashes");
+        if (hashes != null) fileVersion.hash = link(hashes, "sha1");
+        String name = str(version, "name");
+        if (name.isEmpty()) name = str(version, "version_number");
+        fileVersion.name = name;
+        String type = str(version, "version_type");
+        fileVersion.releaseType = type.equals("alpha") ? RELEASE_ALPHA
+                : type.equals("beta") ? RELEASE_BETA : RELEASE_STABLE;
+        fileVersion.downloads = num(version, "downloads");
+        fileVersion.published = parseTime(str(version, "date_published"));
+        fileVersion.gameVersions = strings(version, "game_versions");
+        fileVersion.loaders = strings(version, "loaders");
+        JsonArray deps = version.getAsJsonArray("dependencies");
+        if (deps != null) {
+            for (JsonElement element : deps) {
+                if (!element.isJsonObject()) continue;
+                JsonObject d = element.getAsJsonObject();
+                if (!str(d, "dependency_type").equals("required")) continue;
+                Dependency dep = new Dependency();
+                dep.projectId = str(d, "project_id");
+                dep.versionId = str(d, "version_id");
+                if (!dep.projectId.isEmpty() || !dep.versionId.isEmpty()) fileVersion.dependencies.add(dep);
+            }
+        }
+        return fileVersion;
+    }
+
     private static List<FileVersion> allModrinthFiles(Item item) {
         JsonArray response = modrinth().get("project/" + item.id + "/version", JsonArray.class);
         if (response == null) return null;
         List<FileVersion> result = new ArrayList<>();
         for (JsonElement element : response) {
-            JsonObject version = element.getAsJsonObject();
-            JsonArray files = version.getAsJsonArray("files");
-            if (files == null || files.size() == 0) continue;
-            JsonObject file = files.get(0).getAsJsonObject();
-            for (JsonElement candidate : files) {
-                JsonObject candidateObject = candidate.getAsJsonObject();
-                JsonElement primary = candidateObject.get("primary");
-                if (primary != null && !primary.isJsonNull() && primary.getAsBoolean()) {
-                    file = candidateObject;
-                    break;
-                }
-            }
-            FileVersion fileVersion = new FileVersion();
-            fileVersion.url = str(file, "url");
-            if (fileVersion.url.isEmpty()) continue;
-            fileVersion.fileName = str(file, "filename");
-            JsonObject hashes = obj(file, "hashes");
-            if (hashes != null) fileVersion.hash = link(hashes, "sha1");
-            String name = str(version, "name");
-            if (name.isEmpty()) name = str(version, "version_number");
-            fileVersion.name = name;
-            String type = str(version, "version_type");
-            fileVersion.releaseType = type.equals("alpha") ? RELEASE_ALPHA
-                    : type.equals("beta") ? RELEASE_BETA : RELEASE_STABLE;
-            fileVersion.downloads = num(version, "downloads");
-            fileVersion.published = parseTime(str(version, "date_published"));
-            fileVersion.gameVersions = strings(version, "game_versions");
-            fileVersion.loaders = strings(version, "loaders");
-            result.add(fileVersion);
+            FileVersion fileVersion = parseModrinthVersion(element.getAsJsonObject());
+            if (fileVersion != null) result.add(fileVersion);
         }
         return result;
     }
@@ -372,6 +405,55 @@ public final class ContentApi {
         }
     }
 
+    /** @return null kalau file tidak punya URL unduhan */
+    private static FileVersion parseCurseforgeFile(JsonObject file) {
+        FileVersion fileVersion = new FileVersion();
+        fileVersion.fileName = str(file, "fileName");
+        String url = str(file, "downloadUrl");
+        long fileId = num(file, "id");
+        if (url.isEmpty() && fileId > 0 && !fileVersion.fileName.isEmpty()) {
+            url = "https://edge.forgecdn.net/files/" + (fileId / 1000) + "/" + (fileId % 1000) + "/" + fileVersion.fileName;
+        }
+        if (url.isEmpty()) return null;
+        fileVersion.url = url;
+        String name = str(file, "displayName");
+        fileVersion.name = name.isEmpty() ? fileVersion.fileName : name;
+        long releaseType = num(file, "releaseType");
+        fileVersion.releaseType = releaseType == 3 ? RELEASE_ALPHA
+                : releaseType == 2 ? RELEASE_BETA : RELEASE_STABLE;
+        fileVersion.downloads = num(file, "downloadCount");
+        fileVersion.published = parseTime(str(file, "fileDate"));
+        for (String entry : strings(file, "gameVersions")) {
+            if (entry.isEmpty()) continue;
+            if (Character.isDigit(entry.charAt(0))) fileVersion.gameVersions.add(entry);
+            else if (isCurseforgeLoader(entry)) fileVersion.loaders.add(entry.toLowerCase(Locale.ROOT));
+        }
+        JsonArray hashes = file.getAsJsonArray("hashes");
+        if (hashes != null) {
+            for (JsonElement hash : hashes) {
+                JsonObject hashObject = hash.getAsJsonObject();
+                if (num(hashObject, "algo") == 1) {
+                    fileVersion.hash = link(hashObject, "value");
+                    break;
+                }
+            }
+        }
+        JsonArray deps = file.getAsJsonArray("dependencies");
+        if (deps != null) {
+            for (JsonElement element : deps) {
+                if (!element.isJsonObject()) continue;
+                JsonObject d = element.getAsJsonObject();
+                if (num(d, "relationType") != 3) continue; // 3 = RequiredDependency
+                long modId = num(d, "modId");
+                if (modId <= 0) continue;
+                Dependency dep = new Dependency();
+                dep.projectId = String.valueOf(modId);
+                fileVersion.dependencies.add(dep);
+            }
+        }
+        return fileVersion;
+    }
+
     private static List<FileVersion> allCurseforgeFiles(String key, Item item) {
         List<FileVersion> result = new ArrayList<>();
         int index = 0;
@@ -384,39 +466,8 @@ public final class ContentApi {
             JsonArray data = response.getAsJsonArray("data");
             if (data == null || data.size() == 0) break;
             for (JsonElement element : data) {
-                JsonObject file = element.getAsJsonObject();
-                FileVersion fileVersion = new FileVersion();
-                fileVersion.fileName = str(file, "fileName");
-                String url = str(file, "downloadUrl");
-                long fileId = num(file, "id");
-                if (url.isEmpty() && fileId > 0 && !fileVersion.fileName.isEmpty()) {
-                    url = "https://edge.forgecdn.net/files/" + (fileId / 1000) + "/" + (fileId % 1000) + "/" + fileVersion.fileName;
-                }
-                if (url.isEmpty()) continue;
-                fileVersion.url = url;
-                String name = str(file, "displayName");
-                fileVersion.name = name.isEmpty() ? fileVersion.fileName : name;
-                long releaseType = num(file, "releaseType");
-                fileVersion.releaseType = releaseType == 3 ? RELEASE_ALPHA
-                        : releaseType == 2 ? RELEASE_BETA : RELEASE_STABLE;
-                fileVersion.downloads = num(file, "downloadCount");
-                fileVersion.published = parseTime(str(file, "fileDate"));
-                for (String entry : strings(file, "gameVersions")) {
-                    if (entry.isEmpty()) continue;
-                    if (Character.isDigit(entry.charAt(0))) fileVersion.gameVersions.add(entry);
-                    else if (isCurseforgeLoader(entry)) fileVersion.loaders.add(entry.toLowerCase(Locale.ROOT));
-                }
-                JsonArray hashes = file.getAsJsonArray("hashes");
-                if (hashes != null) {
-                    for (JsonElement hash : hashes) {
-                        JsonObject hashObject = hash.getAsJsonObject();
-                        if (num(hashObject, "algo") == 1) {
-                            fileVersion.hash = link(hashObject, "value");
-                            break;
-                        }
-                    }
-                }
-                result.add(fileVersion);
+                FileVersion fileVersion = parseCurseforgeFile(element.getAsJsonObject());
+                if (fileVersion != null) result.add(fileVersion);
             }
             index += data.size();
             JsonObject pagination = obj(response, "pagination");
@@ -532,5 +583,145 @@ public final class ContentApi {
             if (!url.isEmpty()) result.add(fileVersion);
         }
         return result;
+    }
+
+    // ---------------------------------------------------------------- Dependensi otomatis
+
+    private static final int MAX_DEPENDENCIES = 30;
+
+    /** File terbaik dari beberapa kandidat: utamakan rilis stabil, lalu yang paling baru. */
+    private static FileVersion best(List<FileVersion> files) {
+        FileVersion best = null;
+        for (FileVersion f : files) {
+            if (best == null
+                    || (f.releaseType < best.releaseType)
+                    || (f.releaseType == best.releaseType && f.published > best.published)) {
+                best = f;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * Mencari semua dependensi WAJIB dari sebuah file (termasuk dependensi dari dependensinya),
+     * lengkap dengan file yang cocok untuk versi Minecraft dan loader yang dipakai.
+     * Dependensi yang tidak ketemu atau gagal dimuat dilewati, tidak membatalkan yang lain.
+     *
+     * @return daftar dependensi untuk dipasang (tanpa file utama), tidak pernah null
+     */
+    public static List<ResolvedDependency> resolveDependencies(String curseforgeKey, Item item, FileVersion file,
+                                                               String gameVersion, String loader) {
+        List<ResolvedDependency> result = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        seen.add(item.id);
+        List<FileVersion> queue = new ArrayList<>();
+        queue.add(file);
+        for (int qi = 0; qi < queue.size() && result.size() < MAX_DEPENDENCIES; qi++) {
+            for (Dependency dep : new ArrayList<>(queue.get(qi).dependencies)) {
+                if (result.size() >= MAX_DEPENDENCIES) break;
+                try {
+                    ResolvedDependency resolved = item.platform == PLATFORM_CURSEFORGE
+                            ? resolveCurseforge(curseforgeKey, dep, gameVersion, loader, seen)
+                            : resolveModrinth(dep, gameVersion, loader, seen);
+                    if (resolved != null) {
+                        result.add(resolved);
+                        queue.add(resolved.file);
+                    }
+                } catch (RuntimeException ignored) {
+                    // satu dependensi gagal dibaca: lewati saja
+                }
+            }
+        }
+        return result;
+    }
+
+    private static ResolvedDependency resolveModrinth(Dependency dep, String gameVersion, String loader, Set<String> seen) {
+        FileVersion chosen = null;
+        String projectId = dep.projectId;
+        if (projectId.isEmpty() || !seen.contains(projectId)) {
+            if (!dep.versionId.isEmpty()) {
+                JsonObject version = modrinth().get("version/" + dep.versionId, JsonObject.class);
+                if (version != null) {
+                    if (projectId.isEmpty()) projectId = str(version, "project_id");
+                    if (projectId.isEmpty() || seen.contains(projectId)) return null;
+                    chosen = parseModrinthVersion(version);
+                }
+            }
+        }
+        if (projectId.isEmpty() || seen.contains(projectId)) return null;
+        if (chosen == null) {
+            HashMap<String, Object> params = new HashMap<>();
+            if (gameVersion != null && !gameVersion.isEmpty()) params.put("game_versions", "[\"" + gameVersion + "\"]");
+            if (loader != null && !loader.isEmpty()) params.put("loaders", "[\"" + loader + "\"]");
+            JsonArray response = params.isEmpty()
+                    ? modrinth().get("project/" + projectId + "/version", JsonArray.class)
+                    : modrinth().get("project/" + projectId + "/version", params, JsonArray.class);
+            if (response == null) return null;
+            List<FileVersion> candidates = new ArrayList<>();
+            for (JsonElement element : response) {
+                FileVersion f = parseModrinthVersion(element.getAsJsonObject());
+                if (f != null) candidates.add(f);
+            }
+            chosen = best(candidates);
+        }
+        if (chosen == null) return null;
+        seen.add(projectId);
+
+        Item dependencyItem = new Item();
+        dependencyItem.platform = PLATFORM_MODRINTH;
+        dependencyItem.type = TYPE_MOD;
+        dependencyItem.id = projectId;
+        dependencyItem.title = projectId;
+        JsonObject project = modrinth().get("project/" + projectId, JsonObject.class);
+        if (project != null) {
+            String title = str(project, "title");
+            if (!title.isEmpty()) dependencyItem.title = title;
+            dependencyItem.description = str(project, "description");
+            dependencyItem.iconUrl = str(project, "icon_url");
+        }
+        ResolvedDependency resolved = new ResolvedDependency();
+        resolved.item = dependencyItem;
+        resolved.file = chosen;
+        return resolved;
+    }
+
+    private static ResolvedDependency resolveCurseforge(String key, Dependency dep, String gameVersion, String loader,
+                                                        Set<String> seen) {
+        String projectId = dep.projectId;
+        if (projectId.isEmpty() || seen.contains(projectId)) return null;
+        HashMap<String, Object> params = new HashMap<>();
+        params.put("pageSize", 50);
+        if (gameVersion != null && !gameVersion.isEmpty()) params.put("gameVersion", gameVersion);
+        int loaderType = curseforgeLoader(loader);
+        if (loaderType != 0) params.put("modLoaderType", loaderType);
+        JsonObject response = curseforge(key).get("mods/" + projectId + "/files", params, JsonObject.class);
+        if (response == null) return null;
+        JsonArray data = response.getAsJsonArray("data");
+        if (data == null) return null;
+        List<FileVersion> candidates = new ArrayList<>();
+        for (JsonElement element : data) {
+            FileVersion f = parseCurseforgeFile(element.getAsJsonObject());
+            if (f != null) candidates.add(f);
+        }
+        FileVersion chosen = best(candidates);
+        if (chosen == null) return null;
+        seen.add(projectId);
+
+        Item dependencyItem = new Item();
+        dependencyItem.platform = PLATFORM_CURSEFORGE;
+        dependencyItem.type = TYPE_MOD;
+        dependencyItem.id = projectId;
+        dependencyItem.title = projectId;
+        JsonObject mod = curseforge(key).get("mods/" + projectId, JsonObject.class);
+        JsonObject modData = mod == null ? null : obj(mod, "data");
+        if (modData != null) {
+            String name = str(modData, "name");
+            if (!name.isEmpty()) dependencyItem.title = name;
+            dependencyItem.description = str(modData, "summary");
+        }
+        ResolvedDependency resolved = new ResolvedDependency();
+        resolved.item = dependencyItem;
+        resolved.file = chosen;
+        return resolved;
     }
 }

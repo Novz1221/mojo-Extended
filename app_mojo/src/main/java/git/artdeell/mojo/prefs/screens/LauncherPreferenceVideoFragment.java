@@ -123,6 +123,8 @@ public class LauncherPreferenceVideoFragment extends LauncherPreferenceFragment 
     private void computeVisibility(){
         requirePreference("force_vsync", SwitchPreferenceCompat.class)
                 .setVisible(LauncherPreferences.PREF_USE_ALTERNATE_SURFACE);
+        // SFPEW hanya relevan untuk renderer MobileGlues
+        requirePreference("mgSfpew").setVisible(Renderers.MOBILEGLUES_RENDERER.equals(LauncherPreferences.PREF_RENDERER));
         updateDriversPref();
     }
 

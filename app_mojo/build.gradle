@@ -17,6 +17,9 @@ static def getDateSeconds() {
 }
 
 def getVersionName = {
+    // Set MOJO_VERSION_NAME (for example 1.0.1) to use a custom version name instead of the git-based one
+    def customVersion = System.getenv("MOJO_VERSION_NAME")
+    if (customVersion != null && !customVersion.trim().isEmpty()) return customVersion.trim()
     def currentBranch = grgit.branch.current()
     def latestCommit = grgit.log(maxCommits: 1)
     def dateToday = getDate()
@@ -160,6 +163,16 @@ android {
     bundle {
         language {
             enableSplit = false
+        }
+    }
+
+    // One APK per CPU architecture (64-bit and 32-bit ARM), no universal APK
+    splits {
+        abi {
+            enable true
+            reset()
+            include "arm64-v8a", "armeabi-v7a"
+            universalApk false
         }
     }
 

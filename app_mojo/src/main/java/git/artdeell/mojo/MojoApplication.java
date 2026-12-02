@@ -32,7 +32,14 @@ import java.util.concurrent.TimeUnit;
 
 public class MojoApplication extends Application {
 	public static final String CRASH_REPORT_TAG = "MojoCrashReport";
-	public static final ExecutorService sExecutorService = new ThreadPoolExecutor(4, 4, 500, TimeUnit.MILLISECONDS,  new LinkedBlockingQueue<>());
+	public static final ExecutorService sExecutorService = createExecutor();
+
+	private static ExecutorService createExecutor() {
+		ThreadPoolExecutor executor = new ThreadPoolExecutor(4, 4, 500, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>());
+		// thread yang menganggur ikut berhenti, jadi tidak menahan memori saat launcher diam
+		executor.allowCoreThreadTimeOut(true);
+		return executor;
+	}
 
 	private void installFatalErrorHandler() {
 		Thread.setDefaultUncaughtExceptionHandler((thread, th) -> {
@@ -105,11 +112,22 @@ public class MojoApplication extends Application {
 						.concat("/x86");
 			}
 			AsyncAssetManager.unpackRuntime(getAssets());
+			git.artdeell.mojo.utils.Superlite.reset(this);
+			git.artdeell.mojo.utils.MemoryDiet.applyLimits(this);
 		} catch (Throwable throwable) {
 			Intent ferrorIntent = new Intent(this, FatalErrorActivity.class);
 			ferrorIntent.putExtra("throwable", throwable);
 			ferrorIntent.setFlags(FLAG_ACTIVITY_NEW_TASK);
 			startActivity(ferrorIntent);
+		}
+	}
+
+	@Override
+	public void onTrimMemory(int level) {
+		super.onTrimMemory(level);
+		// UI tidak terlihat (mis. game berjalan di proses lain) atau memori sistem menipis: lepas cache gambar
+		if (level >= TRIM_MEMORY_UI_HIDDEN && !isVoiceProcess()) {
+			git.artdeell.mojo.utils.MemoryDiet.trim(level >= TRIM_MEMORY_BACKGROUND || level == TRIM_MEMORY_UI_HIDDEN);
 		}
 	}
 

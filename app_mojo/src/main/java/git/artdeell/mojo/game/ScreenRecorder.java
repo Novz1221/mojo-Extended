@@ -44,10 +44,11 @@ public final class ScreenRecorder implements Runnable {
     public static final int REQ_AUDIO = 7792;
 
     public static final int SRC_GAME = 0, SRC_FULL = 1;
-    public static final int AUD_OFF = 0, AUD_ALL = 1, AUD_GAME = 2;
+    /** AUD_ALL = game + musik, AUD_GAME = hanya suara game, AUD_MUSIC = hanya suara dari aplikasi lain (musik). */
+    public static final int AUD_OFF = 0, AUD_ALL = 1, AUD_GAME = 2, AUD_MUSIC = 3;
 
     private static final int[] RES = {480, 720, 1080, 0};
-    private static final int[] FPS = {24, 30, 45, 60};
+    private static final int[] FPS = {30, 45, 60, 90, 120};
 
     private static ScreenRecorder sInst;
 
@@ -72,6 +73,30 @@ public final class ScreenRecorder implements Runnable {
 
     private ScreenRecorder(Activity act) {
         this.act = act;
+        reloadSettings();
+    }
+
+    /** Ambil pengaturan tersimpan (panel Screen recording). Tidak berlaku saat sedang merekam. */
+    public void reloadSettings() {
+        if (rec) return;
+        srcMode = RecSettings.source(act) == SRC_FULL ? SRC_FULL : SRC_GAME;
+        int a = RecSettings.audio(act);
+        audMode = a >= AUD_OFF && a <= AUD_MUSIC ? a : AUD_OFF;
+        if (audMode != AUD_OFF && Build.VERSION.SDK_INT < 29) audMode = AUD_OFF;
+        resIdx = 1;
+        for (int i = 0; i < RES.length; i++) if (RES[i] == RecSettings.resolution(act)) resIdx = i;
+        fpsIdx = 0;
+        for (int i = 0; i < FPS.length; i++) if (FPS[i] == RecSettings.fps(act)) fpsIdx = i;
+    }
+
+    /** Perekam yang sedang aktif untuk game ini (null kalau belum dipasang). */
+    public static ScreenRecorder current() {
+        return sInst;
+    }
+
+    /** Lama rekaman berjalan dalam milidetik, 0 kalau tidak merekam. */
+    public long elapsedMs() {
+        return rec ? Math.max(0, System.currentTimeMillis() - startMs) : 0;
     }
 
     // ---- static glue used by GameActivity ----
@@ -148,6 +173,7 @@ public final class ScreenRecorder implements Runnable {
 
     public String audioLabel() {
         if (audMode == AUD_OFF) return "Audio: Off";
+        if (audMode == AUD_MUSIC) return "Audio: Musik saja";
         return audMode == AUD_ALL ? "Audio: Game + Musik" : "Audio: Game only";
     }
 
@@ -173,7 +199,7 @@ public final class ScreenRecorder implements Runnable {
             toast("Rekam audio internal butuh Android 10+");
             return false;
         }
-        audMode = (audMode + 1) % 3;
+        audMode = (audMode + 1) % 4;
         changed();
         return true;
     }
@@ -201,6 +227,7 @@ public final class ScreenRecorder implements Runnable {
     }
 
     public void toggle() {
+        if (!rec && !pendingStart) reloadSettings();
         if (rec) {
             h.removeCallbacks(this);
             finish();
@@ -313,7 +340,7 @@ public final class ScreenRecorder implements Runnable {
         aud = null;
         if (audMode != AUD_OFF && proj != null && Build.VERSION.SDK_INT >= 29) {
             try {
-                aud = RecAudio.make(this, proj, audMode == AUD_GAME);
+                aud = RecAudio.make(this, proj, audMode);
             } catch (Throwable t) {
                 toast("Rekam TANPA suara (izin audio ditolak/tidak didukung)");
                 aud = null;

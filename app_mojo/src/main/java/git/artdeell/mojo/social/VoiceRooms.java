@@ -14,6 +14,8 @@ import git.artdeell.mojo.Tools;
  */
 public final class VoiceRooms {
     public static final int MIN_PASSWORD = 4, MAX_PASSWORD = 32;
+    /** Batas jumlah voice room yang boleh dibuat (dimiliki) satu orang. */
+    public static final int MAX_ROOMS_PER_USER = 2;
     private static final long STALE_MS = 90000;
 
     private VoiceRooms() { }
@@ -39,7 +41,7 @@ public final class VoiceRooms {
         return !c.isEmpty() && SocialClient.key(c).equals(userKey);
     }
 
-    /** Buat room baru. Gagal kalau nama sudah punya pembuat. Password boleh kosong. */
+    /** Buat room baru. Gagal kalau nama sudah punya pembuat atau pembuatnya sudah punya MAX_ROOMS_PER_USER room. Password boleh kosong. */
     public static void create(SocialClient client, String name, String password, SocialClient.Callback cb) {
         final String pw = password == null ? "" : password;
         if (!pw.isEmpty() && (pw.length() < MIN_PASSWORD || pw.length() > MAX_PASSWORD)) {
@@ -47,20 +49,39 @@ public final class VoiceRooms {
             return;
         }
         final String path = "voice/" + name;
-        client.get(path, (json, err) -> {
+        final String myKey = SocialClient.key(client.getUser());
+        final String myDev = client.deviceId();
+        // ambil semua room sekali: cek batas per orang dan cek nama yang sudah dipakai
+        client.get("voice", (json, err) -> {
             if (err != null) {
                 cb.done(null, err);
                 return;
             }
-            if (json instanceof JSONObject && ((JSONObject) json).has("c")) {
-                cb.done(null, "Nama room sudah dipakai, pilih nama lain");
-                return;
+            JSONObject rooms = json instanceof JSONObject ? (JSONObject) json : null;
+            if (rooms != null) {
+                int owned = 0;
+                Iterator<String> it = rooms.keys();
+                while (it.hasNext()) {
+                    JSONObject r = rooms.optJSONObject(it.next());
+                    // dihitung per akun DAN per HP, supaya ganti akun tidak melewati batas
+                    if (isOwner(r, myKey) || (r != null && r.has("c") && myDev.equals(r.optString("d", "")))) owned++;
+                }
+                if (owned >= MAX_ROOMS_PER_USER) {
+                    cb.done(null, "Batas " + MAX_ROOMS_PER_USER + " room per orang (akun/HP). Hapus salah satu room kamu dulu");
+                    return;
+                }
+                JSONObject existing = rooms.optJSONObject(name);
+                if (existing != null && existing.has("c")) {
+                    cb.done(null, "Nama room sudah dipakai, pilih nama lain");
+                    return;
+                }
             }
             MojoApplication.sExecutorService.execute(() -> {
                 JSONObject body = new JSONObject();
                 String error = null;
                 try {
                     body.put("c", client.getUser());
+                    body.put("d", myDev);
                     if (!pw.isEmpty()) {
                         String salt = SocialClient.newSalt();
                         JSONObject lock = new JSONObject();

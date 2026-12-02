@@ -21,6 +21,7 @@ import git.artdeell.mojo.authenticator.accounts.Accounts;
 import git.artdeell.mojo.authenticator.accounts.Wardrobe;
 import git.artdeell.mojo.extra.ExtraConstants;
 import git.artdeell.mojo.utils.Fluid;
+import git.artdeell.mojo.utils.Superlite;
 import git.artdeell.mojo.extra.ExtraCore;
 import git.artdeell.mojo.extra.ExtraListener;
 import git.artdeell.mojo.instances.Instance;
@@ -33,6 +34,7 @@ public class MainMenuFragment extends Fragment {
 
     private ImageView mHead, mAddIcon, mVersionIcon;
     private TextView mAccountName, mAccountType, mVersionText;
+    private View mSocialTile;
 
     private final ExtraListener<Object> mRefreshListener = (key, value) -> {
         Tools.runOnUiThread(this::refresh);
@@ -80,6 +82,11 @@ public class MainMenuFragment extends Fragment {
         ExtraCore.addExtraListener(ExtraConstants.ACCOUNTS_CHANGED, mRefreshListener);
         ExtraCore.addExtraListener(ExtraConstants.REFRESH_VERSION_SPINNER, mRefreshListener);
 
+        mSocialTile = view.findViewById(R.id.tile_social);
+        applySuperlite();
+
+        // mode Superlite: tanpa animasi masuk dan efek tekan
+        if (Superlite.isOn(requireContext())) return;
         Fluid.pressAll(view);
         android.view.ViewGroup root = (android.view.ViewGroup) view;
         android.view.ViewGroup left = (android.view.ViewGroup) root.getChildAt(0);
@@ -87,6 +94,12 @@ public class MainMenuFragment extends Fragment {
         android.view.ViewGroup panel = (android.view.ViewGroup) left.getChildAt(1);
         Fluid.stagger(left.getChildAt(0), panel.getChildAt(0), panel.getChildAt(1), left.getChildAt(2),
                 right.getChildAt(0), right.getChildAt(1));
+    }
+
+    /** Sembunyikan tombol Sosial (fitur eksklusif) saat mode Superlite nyala. */
+    private void applySuperlite() {
+        boolean on = Superlite.isOn(requireContext());
+        mSocialTile.setVisibility(on ? View.GONE : View.VISIBLE);
     }
 
     private void openFiles() {

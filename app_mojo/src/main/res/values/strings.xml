@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <!-- App name part -->
-    <string name="app_short_name">MJExtended</string>
+    <string name="app_short_name">MJExtended 2.3</string>
 
     <!-- Action bar part -->
 
@@ -67,7 +67,7 @@
     <string name="mcl_setting_category_renderer">Renderer</string>
     <string name="mcl_setting_renderer_gles2_4">GL4ES (OpenGL ES 2) - 1.21.4 and lower</string>
     <string name="mcl_setting_renderer_ltw">LTW (OpenGL ES 3) - 1.17+ only</string>
-    <string name="mcl_setting_renderer_mobileglues">MobileGlues - 1.17+ only</string>
+    <string name="mcl_setting_renderer_mobileglues">MobileGlues - 1.17+ (1.16 and below: enable SFPEW)</string>
     <string name="mg_storage_title">Allow access to all files</string>
     <string name="mg_storage_message">MobileGlues keeps its settings in the MG folder on your device. Allow access to all files so the launcher can read the settings you changed in the MobileGlues app.</string>
     <string name="mg_storage_allow">Allow</string>
@@ -77,6 +77,7 @@
     <string name="mcl_setting_renderer_freedreno_kgsl">Freedreno (KGSL) - all versions</string>
     <string name="mcl_setting_renderer_mesa_desktop">Mesa (DRM) - all versions</string>
     <string name="mcl_setting_renderer_mesa_desktop_ext">Mesa (DRM, external) - all versions</string>
+    <string name="mcl_setting_renderer_plugin">Renderer plugin</string>
     <string name="mcl_setting_veroption_release">Release</string>
     <string name="mcl_setting_veroption_snapshot">Snapshot</string>
     <string name="mcl_setting_veroption_oldalpha">Old-alpha</string>
@@ -220,10 +221,20 @@
     <string name="preference_sustained_performance_description">Limit thermal throttling by limiting peak performance.</string>
     <string name="preference_force_vsync_title">Force enable VSync</string>
     <string name="preference_force_vsync_description">Limit thermal throttling by limiting peak performance.</string>
+    <string name="preference_sfpew_title">SFPEW compatibility layer (1.16 and below)</string>
+    <string name="preference_sfpew_description">Lets MobileGlues run Minecraft 1.16 and below by emulating the old fixed-function pipeline (SimpleFPEWrapper). Applied automatically to 1.16 and older versions only; 1.17+ keeps using plain MobileGlues. Only used with the MobileGlues renderer.</string>
     <string name="preference_use_angle_title">Use ANGLE</string>
     <string name="preference_use_angle_description">Allows using ANGLE instead of the system driver. Can fix graphical issues with mods on some GPUs</string>
     <string name="preference_force_english_title">Force language to English</string>
     <string name="preference_force_english_description">Allows you to see original strings, as intended by developers. Requires a restart.</string>
+    <string name="preference_custom_cursor_title">Kursor kustom</string>
+    <string name="preference_custom_cursor_summary">Pakai gambar (png, webp, jpg) atau animasi (gif, webp animasi) sebagai kursor mouse. Bawaan.</string>
+    <string name="preference_custom_cursor_current">Sekarang: %1$s</string>
+    <string name="cursor_pick_image">Pilih gambar / animasi</string>
+    <string name="cursor_reset_default">Kembali ke kursor bawaan</string>
+    <string name="cursor_saved">Kursor kustom dipasang: %1$s</string>
+    <string name="cursor_reset_done">Kursor dikembalikan ke bawaan</string>
+    <string name="cursor_import_failed">Gagal memasang kursor: %1$s</string>
     <string name="preference_edit_controls_title">Edit custom controls</string>
     <string name="preference_edit_controls_summary">Tweak the control scheme to fit your needs.</string>
 
@@ -447,6 +458,7 @@
     <string name="local_login_bad_username_title">Unsuitable username</string>
     <string name="local_login_bad_username_text">The username must be between 3–16 characters long, and must only contain latin letters, numbers 0–9 and underscores.</string>
     <string name="quick_setting_title">Quick settings</string>
+    <string name="quick_setting_button_size">Ukuran tombol</string>
     <string name="create_bta_instance">Create \"Better than Adventure!\" instance</string>
     <string name="select_bta_version">Select \"Better than Adventure!\" version</string>
     <string name="bta_installer_available_versions">Supported BTA versions</string>
@@ -590,6 +602,7 @@
     <string name="control_command_speed">Kecepatan command</string>
     <string name="m3_export_mrpack">Ekspor Ke Mrpack</string>
     <string name="m3_export_mrpack_busy">Mengekspor mrpack…</string>
+    <string name="m3_export_mrpack_progress">Mengekspor mrpack: %1$s</string>
     <string name="m3_export_mrpack_done">Mrpack berhasil diekspor</string>
     <string name="m3_export_mrpack_failed">Gagal mengekspor: %1$s</string>
     <string name="m3_more">More</string>
@@ -674,6 +687,9 @@
     <string name="m3_no_files">No downloadable files found for your selected version.</string>
     <string name="m3_downloading">Downloading %1$s</string>
     <string name="m3_installed_to">Installed into the %1$s folder</string>
+    <string name="m3_checking_deps">Memeriksa dependensi %1$s</string>
+    <string name="m3_deps_installed">%1$d dependensi ikut terpasang</string>
+    <string name="m3_deps_failed">Dependensi gagal dipasang: %1$s</string>
     <string name="m3_type_release">Release</string>
     <string name="m3_type_snapshot">Snapshot</string>
     <string name="settings_title_format">Settings - %1$s</string>
@@ -778,4 +794,14 @@
     <string name="pref_lyrics_summary">Tampilkan lagu yang sedang diputar (misalnya Spotify) di atas layar game, dengan lirik kata per kata. Ketuk pill lagu di game untuk menyalakan atau mematikan lirik.</string>
     <string name="pref_lyrics_access_title">Beri akses notifikasi untuk lirik</string>
     <string name="pref_lyrics_access_summary">Dibutuhkan agar launcher bisa membaca judul, artis, dan posisi lagu. Nyalakan untuk aplikasi ini di halaman yang terbuka.</string>
+    <string name="update_available_title">Pembaruan launcher tersedia</string>
+    <string name="update_available_message">Versi baru %1$s tersedia (sekarang %2$s).</string>
+    <string name="update_download">Update sekarang</string>
+    <string name="update_later">Update nanti</string>
+    <string name="update_skip">Abaikan update</string>
+    <string name="pref_check_update_title">Cek pembaruan launcher</string>
+    <string name="pref_check_update_summary">Beri tahu saat ada versi baru ketika launcher dibuka.</string>
+    <string name="update_downloading">Mengunduh pembaruan…</string>
+    <string name="update_failed">Gagal mengunduh atau memasang pembaruan.</string>
+    <string name="update_allow_install">Izinkan Mojo memasang aplikasi, lalu tekan Update sekarang lagi.</string>
 </resources>

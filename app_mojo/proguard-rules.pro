@@ -27,3 +27,8 @@
 # WebRTC voice chat
 -keep class org.webrtc.** { *; }
 -dontwarn org.webrtc.**
+
+# Web bridge (Web Screens): method yang dipanggil dari JavaScript harus tetap ada
+-keepclassmembers class git.artdeell.mojo.webbridge.** {
+    @android.webkit.JavascriptInterface <methods>;
+}

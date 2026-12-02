@@ -11,6 +11,10 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.animation.ValueAnimator;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.media.Ringtone;
 import android.media.RingtoneManager;
@@ -57,6 +61,8 @@ import java.util.Set;
 import java.util.TreeMap;
 
 import git.artdeell.mojo.R;
+import git.artdeell.mojo.game.RecSettings;
+import git.artdeell.mojo.game.ScreenRecorder;
 import git.artdeell.mojo.utils.M3Dialog;
 
 /**
@@ -66,7 +72,7 @@ import git.artdeell.mojo.utils.M3Dialog;
  * overlay hanya mengirim perintah dan menerima status lewat broadcast.
  */
 public class SocialOverlay {
-    private static final int PAGE_NONE = 0, PAGE_FRIENDS = 1, PAGE_VOICE = 2, PAGE_CHAT = 3, PAGE_SETTINGS = 4, PAGE_REQUESTS = 5;
+    private static final int PAGE_NONE = 0, PAGE_FRIENDS = 1, PAGE_VOICE = 2, PAGE_CHAT = 3, PAGE_SETTINGS = 4, PAGE_REQUESTS = 5, PAGE_REC = 6, PAGE_DL = 7, PAGE_MUSIC = 8;
     private static final int MAX_VOICE = 6;
     private static final long POLL_MS = 3000, COOLDOWN_MS = 3000, VOICE_STALE_MS = 90000;
     private static final int REQ_MIC = 7712;
@@ -87,7 +93,7 @@ public class SocialOverlay {
     private final LinearLayout toolbar;
     private final LinearLayout strip;
     private final FrameLayout panel;
-    private final ImageView[] toolButtons = new ImageView[3];
+    private final ImageView[] toolButtons = new ImageView[6];
     private final SharedPreferences notifPrefs;
     private ImageView bellBtn, closeBtn;
 
@@ -199,6 +205,42 @@ public class SocialOverlay {
             if (i > 0) lp.topMargin = dp(5);
             toolbar.addView(b, lp);
         }
+        // tombol Screen recording, di bawah Chat
+        ImageView recBtn = new ImageView(activity);
+        recBtn.setImageResource(R.drawable.ic_screen_record);
+        recBtn.setColorFilter(0xFFFFFFFF);
+        recBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
+        recBtn.setBackground(bg(C_TOOL_BTN, 10));
+        recBtn.setClickable(true);
+        recBtn.setOnClickListener(v -> togglePage(PAGE_REC));
+        toolButtons[3] = recBtn;
+        LinearLayout.LayoutParams recLp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        recLp.topMargin = dp(5);
+        toolbar.addView(recBtn, recLp);
+        // tombol Download, di bawah Screen recording
+        ImageView dlBtn = new ImageView(activity);
+        dlBtn.setImageResource(R.drawable.ic_m3_download);
+        dlBtn.setColorFilter(0xFFFFFFFF);
+        dlBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
+        dlBtn.setBackground(bg(C_TOOL_BTN, 10));
+        dlBtn.setClickable(true);
+        dlBtn.setOnClickListener(v -> togglePage(PAGE_DL));
+        toolButtons[4] = dlBtn;
+        LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        dlLp.topMargin = dp(5);
+        toolbar.addView(dlBtn, dlLp);
+        // tombol Music, di atas tombol mute notifikasi
+        ImageView musicBtn = new ImageView(activity);
+        musicBtn.setImageResource(R.drawable.ic_music_note);
+        musicBtn.setColorFilter(0xFFFFFFFF);
+        musicBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
+        musicBtn.setBackground(bg(C_TOOL_BTN, 10));
+        musicBtn.setClickable(true);
+        musicBtn.setOnClickListener(v -> togglePage(PAGE_MUSIC));
+        toolButtons[5] = musicBtn;
+        LinearLayout.LayoutParams musicLp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        musicLp.topMargin = dp(5);
+        toolbar.addView(musicBtn, musicLp);
         bellBtn = new ImageView(activity);
         bellBtn.setImageResource(notifOn() ? R.drawable.ic_social_bell : R.drawable.ic_social_bell_off);
         bellBtn.setColorFilter(0xFFFFFFFF);
@@ -224,6 +266,28 @@ public class SocialOverlay {
         tp.leftMargin = dp(6);
         tp.topMargin = dp(6);
         root.addView(toolbar, tp);
+
+        // tombol rekam merah + timer, tepat di sebelah kanan toolbar
+        recBar = new LinearLayout(activity);
+        recBar.setOrientation(LinearLayout.HORIZONTAL);
+        recBar.setGravity(Gravity.CENTER_VERTICAL);
+        recBar.setVisibility(View.GONE);
+        recDot = new RecDot(activity);
+        recDot.setClickable(true);
+        recDot.setOnClickListener(v -> onRecPressed());
+        recBar.addView(recDot, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        recTimer = label("00:00", 22, C_TITLE);
+        recTimer.setGravity(Gravity.CENTER);
+        recTimer.setBackground(bg(0xFF4A4A4A, 10));
+        recTimer.setPadding(dp(12), 0, dp(12), 0);
+        recTimer.setVisibility(View.GONE);
+        LinearLayout.LayoutParams timerLp = new LinearLayout.LayoutParams(-2, dp(40));
+        timerLp.setMarginStart(dp(6));
+        recBar.addView(recTimer, timerLp);
+        FrameLayout.LayoutParams recBarLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        recBarLp.leftMargin = dp(66);
+        recBarLp.topMargin = dp(11);
+        root.addView(recBar, recBarLp);
 
         panel = new FrameLayout(activity);
         GradientDrawable pb = bg(C_PANEL, 18);
@@ -294,6 +358,7 @@ public class SocialOverlay {
                         if (!toolbarOn) toolbar.setVisibility(View.GONE);
                     }).start();
         }
+        syncRecUi();
         positionStrip();
         ensureTick();
     }
@@ -348,6 +413,9 @@ public class SocialOverlay {
 
     public void destroy() {
         h.removeCallbacksAndMessages(null);
+        recTicking = false;
+        ScreenRecorder rr = ScreenRecorder.current();
+        if (rr != null) rr.setOnChange(null);
         stopTone();
         if (receiverOn) {
             try {
@@ -357,6 +425,233 @@ public class SocialOverlay {
         }
         ViewGroup p = (ViewGroup) root.getParent();
         if (p != null) p.removeView(root);
+    }
+
+    // ---- rekam layar ----
+
+    private static final int C_CHIP = 0xFF3A3D47;
+    private LinearLayout recBar;
+    private RecDot recDot;
+    private TextView recTimer;
+    private boolean recTicking;
+    private Runnable closeMenu;
+
+    /** Dipanggil GameActivity: cara menutup menu samping setelah rekaman dimulai. */
+    public void setCloseMenu(Runnable r) {
+        closeMenu = r;
+    }
+
+    private ScreenRecorder recorder() {
+        return ScreenRecorder.current();
+    }
+
+    private void bindRecorder() {
+        ScreenRecorder r = recorder();
+        if (r != null) r.setOnChange(this::syncRecUi);
+    }
+
+    /** Tombol rekam + timer tampil saat fitur nyala, bar sosial terlihat, dan tidak ada panel terbuka. */
+    private void syncRecUi() {
+        if (recBar == null) return;
+        bindRecorder();
+        ScreenRecorder r = recorder();
+        boolean recording = r != null && r.isRecording();
+        boolean show = RecSettings.enabled(act) && toolbarOn && page == PAGE_NONE;
+        recBar.setVisibility(show ? View.VISIBLE : View.GONE);
+        recDot.setRecording(recording);
+        recTimer.setVisibility(recording ? View.VISIBLE : View.GONE);
+        if (recording) {
+            updateRecTimer();
+            if (!recTicking) {
+                recTicking = true;
+                h.post(recTick);
+            }
+        }
+    }
+
+    private final Runnable recTick = new Runnable() {
+        @Override
+        public void run() {
+            ScreenRecorder r = recorder();
+            if (r == null || !r.isRecording()) {
+                recTicking = false;
+                return;
+            }
+            updateRecTimer();
+            h.postDelayed(this, 500);
+        }
+    };
+
+    private void updateRecTimer() {
+        ScreenRecorder r = recorder();
+        long sec = r == null ? 0 : r.elapsedMs() / 1000;
+        recTimer.setText(sec >= 3600
+                ? String.format(Locale.US, "%d:%02d:%02d", sec / 3600, sec % 3600 / 60, sec % 60)
+                : String.format(Locale.US, "%02d:%02d", sec / 60, sec % 60));
+    }
+
+    private void onRecPressed() {
+        ScreenRecorder r = recorder();
+        if (r == null) {
+            toast("Perekam belum siap");
+            return;
+        }
+        bindRecorder();
+        boolean was = r.isRecording();
+        r.toggle(); // mulai atau berhenti; izin rekam ditangani ScreenRecorder
+        if (!was && closeMenu != null) closeMenu.run(); // langsung kembali ke game
+    }
+
+    private boolean recChangeAllowed() {
+        ScreenRecorder r = recorder();
+        if (r != null && r.isRecording()) {
+            toast("Hentikan rekaman dulu untuk ganti pengaturan");
+            return false;
+        }
+        return true;
+    }
+
+    private interface OnPick {
+        boolean pick(int value);
+    }
+
+    /** Sekelompok tombol pilihan (satu terpilih). Pilihan disimpan lewat OnPick. */
+    private final class Chips {
+        private final List<TextView> views = new ArrayList<>();
+        private final List<Integer> values = new ArrayList<>();
+        private final OnPick onPick;
+        private int selected;
+
+        Chips(int selected, OnPick onPick) {
+            this.selected = selected;
+            this.onPick = onPick;
+        }
+
+        void add(String text, final int value, LinearLayout parent) {
+            TextView t = label(text, 14, C_TITLE);
+            t.setGravity(Gravity.CENTER);
+            t.setSingleLine(true);
+            t.setPadding(dp(14), dp(7), dp(14), dp(7));
+            t.setClickable(true);
+            views.add(t);
+            values.add(value);
+            t.setOnClickListener(v -> {
+                if (!recChangeAllowed()) return;
+                if (onPick.pick(value)) {
+                    selected = value;
+                    restyle();
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.setMarginEnd(dp(8));
+            parent.addView(t, lp);
+            restyle();
+        }
+
+        void restyle() {
+            for (int i = 0; i < views.size(); i++) {
+                boolean on = values.get(i) == selected;
+                TextView t = views.get(i);
+                t.setBackground(bg(on ? C_BLUE : C_CHIP, 14));
+                t.setTextColor(on ? C_BLUE_TEXT : C_TITLE);
+            }
+        }
+    }
+
+    /** Satu kotak abu-abu berjudul; mengembalikan baris tempat tombol pilihan diletakkan. */
+    private LinearLayout recSection(LinearLayout body, String title, View right) {
+        LinearLayout box = column();
+        box.setBackground(bg(C_ROW, 12));
+        box.setPadding(dp(10), dp(8), dp(10), dp(10));
+        LinearLayout head = row();
+        head.addView(label(title, 15, C_TITLE), new LinearLayout.LayoutParams(0, -2, 1f));
+        if (right != null) head.addView(right);
+        box.addView(head);
+        HorizontalScrollView hs = new HorizontalScrollView(act);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout chips = row();
+        hs.addView(chips);
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, -2);
+        hp.topMargin = dp(6);
+        box.addView(hs, hp);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2);
+        bp.bottomMargin = dp(8);
+        body.addView(box, bp);
+        return chips;
+    }
+
+    private View buildRecord() {
+        LinearLayout c = column();
+        LinearLayout head = row();
+        head.addView(label("SCREEN RECORDING", 24, C_TITLE));
+        SwitchView sw = new SwitchView(act);
+        sw.setChecked(RecSettings.enabled(act));
+        sw.setOnChange(on -> {
+            RecSettings.setEnabled(act, on);
+            if (!on) {
+                ScreenRecorder r = recorder();
+                if (r != null && r.isRecording()) r.toggle(); // matikan fitur = hentikan rekaman
+            }
+            toast(on ? "Tombol rekam aktif, tutup panel untuk melihatnya" : "Perekam dimatikan");
+            syncRecUi();
+        });
+        LinearLayout.LayoutParams swp = new LinearLayout.LayoutParams(dp(56), dp(28));
+        swp.setMarginStart(dp(12));
+        head.addView(sw, swp);
+        c.addView(head);
+
+        ScrollView sv = new ScrollView(act);
+        sv.setVerticalScrollBarEnabled(false);
+        LinearLayout body = column();
+        sv.addView(body);
+        LinearLayout.LayoutParams svp = new LinearLayout.LayoutParams(-1, 0, 1f);
+        svp.topMargin = dp(8);
+        c.addView(sv, svp);
+
+        // RECORD SETTINGS: rekam hanya tampilan game atau seluruh layar
+        Chips source = new Chips(RecSettings.source(act), value -> {
+            RecSettings.setSource(act, value);
+            return true;
+        });
+        LinearLayout sourceRow = recSection(body, "RECORD SETTINGS", null);
+        source.add("IN GAME", ScreenRecorder.SRC_GAME, sourceRow);
+        source.add("FULLSCREEN", ScreenRecorder.SRC_FULL, sourceRow);
+
+        // SOUND SETTINGS: OFF, hanya suara game, hanya musik, atau keduanya
+        Chips sound = new Chips(RecSettings.audio(act), value -> {
+            if (value != ScreenRecorder.AUD_OFF && Build.VERSION.SDK_INT < 29) {
+                toast("Rekam suara internal butuh Android 10 ke atas");
+                return false;
+            }
+            RecSettings.setAudio(act, value);
+            return true;
+        });
+        LinearLayout offHolder = row();
+        sound.add("OFF", ScreenRecorder.AUD_OFF, offHolder);
+        LinearLayout soundRow = recSection(body, "SOUND SETTINGS", offHolder);
+        sound.add("GAME", ScreenRecorder.AUD_GAME, soundRow);
+        sound.add("MUSIC ONLY", ScreenRecorder.AUD_MUSIC, soundRow);
+        sound.add("GAME + MUSIC", ScreenRecorder.AUD_ALL, soundRow);
+
+        // FPS SETTINGS
+        Chips fps = new Chips(RecSettings.fps(act), value -> {
+            RecSettings.setFps(act, value);
+            return true;
+        });
+        LinearLayout fpsRow = recSection(body, "FPS SETTINGS", null);
+        int[] fpsValues = {30, 45, 60, 90, 120};
+        for (int f : fpsValues) fps.add(f == 120 ? "120!!!" : String.valueOf(f), f, fpsRow);
+
+        // RESOLUSI
+        Chips res = new Chips(RecSettings.resolution(act), value -> {
+            RecSettings.setResolution(act, value);
+            return true;
+        });
+        LinearLayout resRow = recSection(body, "RESOLUSI", null);
+        res.add("480P", 480, resRow);
+        res.add("720P", 720, resRow);
+        res.add("1080P", 1080, resRow);
+        return c;
     }
 
     // ---- helpers tampilan ----
@@ -456,12 +751,14 @@ public class SocialOverlay {
         closePanel();
         highlight();
         syncToolbar();
+        syncRecUi();
         positionStrip();
     }
 
     private void showPage(int p) {
         page = p;
         syncToolbar();
+        syncRecUi();
         callTiles = null;
         callCount = null;
         muteBtn = null;
@@ -470,6 +767,35 @@ public class SocialOverlay {
         boolean wasOpen = panel.getVisibility() == View.VISIBLE && panel.getAlpha() >= 1f;
         panel.removeAllViews();
         openPanel();
+        if (p == PAGE_REC) {
+            View rv = buildRecord();
+            panel.addView(rv, new FrameLayout.LayoutParams(-1, -1));
+            addPanelClose(rv);
+            if (wasOpen) fadeIn(rv);
+            highlight();
+            positionStrip();
+            return;
+        }
+        if (p == PAGE_DL) {
+            // menu Download: tidak butuh login sosial
+            View dv = new GameDownloadPanel(act, font).view();
+            panel.addView(dv, new FrameLayout.LayoutParams(-1, -1));
+            addPanelClose(dv);
+            if (wasOpen) fadeIn(dv);
+            highlight();
+            positionStrip();
+            return;
+        }
+        if (p == PAGE_MUSIC) {
+            // menu Music: tidak butuh login sosial
+            View mv = new MusicPanel(act, font).view();
+            panel.addView(mv, new FrameLayout.LayoutParams(-1, -1));
+            addPanelClose(mv);
+            if (wasOpen) fadeIn(mv);
+            highlight();
+            positionStrip();
+            return;
+        }
         if (!client.isLoggedIn()) {
             LinearLayout c = column();
             c.addView(label("SOSIAL", 26, C_TITLE));
@@ -525,8 +851,8 @@ public class SocialOverlay {
 
     private void highlight() {
         if (closeBtn != null) closeBtn.setVisibility(page != PAGE_NONE ? View.VISIBLE : View.GONE);
-        int active = page == PAGE_FRIENDS || page == PAGE_REQUESTS ? 0 : page == PAGE_VOICE || page == PAGE_SETTINGS ? 1 : page == PAGE_CHAT ? 2 : -1;
-        for (int i = 0; i < 3; i++) toolButtons[i].setBackground(bg(i == active ? C_TOOL_ON : C_TOOL_BTN, 10));
+        int active = page == PAGE_FRIENDS || page == PAGE_REQUESTS ? 0 : page == PAGE_VOICE || page == PAGE_SETTINGS ? 1 : page == PAGE_CHAT ? 2 : page == PAGE_REC ? 3 : page == PAGE_DL ? 4 : page == PAGE_MUSIC ? 5 : -1;
+        for (int i = 0; i < toolButtons.length; i++) toolButtons[i].setBackground(bg(i == active ? C_TOOL_ON : C_TOOL_BTN, 10));
     }
 
     // ---- teman ----
@@ -1413,9 +1739,11 @@ public class SocialOverlay {
                 running = false;
                 return;
             }
-            refreshMembers();
-            if (page == PAGE_VOICE && voiceRoom == null) loadRooms();
-            if (page == PAGE_CHAT) loadMessages();
+            try {
+                refreshMembers();
+                if (page == PAGE_VOICE && voiceRoom == null) loadRooms();
+                if (page == PAGE_CHAT) loadMessages();
+            } catch (Throwable ignored) { }
             h.postDelayed(this, POLL_MS);
         }
     };
@@ -1484,7 +1812,9 @@ public class SocialOverlay {
                 notifRunning = false;
                 return;
             }
-            pollNotifs();
+            try {
+                pollNotifs();
+            } catch (Throwable ignored) { }
             h.postDelayed(this, NOTIF_MS);
         }
     };
@@ -1721,5 +2051,104 @@ public class SocialOverlay {
         if (call) h.postDelayed(this::stopTone, 6000);
         bannerHide = this::dismissBanner;
         h.postDelayed(bannerHide, call ? 25000 : 4500);
+    }
+
+    /** Saklar hijau dengan kenop putih (seperti di gambar panel). */
+    private static final class SwitchView extends View {
+        interface OnChange {
+            void on(boolean checked);
+        }
+
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+        private boolean checked;
+        private float pos;
+        private OnChange callback;
+        private ValueAnimator anim;
+
+        SwitchView(Context c) {
+            super(c);
+            setClickable(true);
+            setOnClickListener(v -> {
+                checked = !checked;
+                animateTo(checked ? 1f : 0f);
+                if (callback != null) callback.on(checked);
+            });
+        }
+
+        void setChecked(boolean value) {
+            checked = value;
+            pos = value ? 1f : 0f;
+            invalidate();
+        }
+
+        void setOnChange(OnChange c) {
+            callback = c;
+        }
+
+        private void animateTo(float target) {
+            if (anim != null) anim.cancel();
+            anim = ValueAnimator.ofFloat(pos, target);
+            anim.setDuration(140);
+            anim.addUpdateListener(a -> {
+                pos = ((Float) a.getAnimatedValue()).floatValue();
+                invalidate();
+            });
+            anim.start();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth(), h = getHeight();
+            paint.setColor(checked ? 0xFF1FDD22 : 0xFF5A5C66);
+            rect.set(0, 0, w, h);
+            canvas.drawRoundRect(rect, h * 0.3f, h * 0.3f, paint);
+            float pad = h * 0.12f;
+            float knobW = w * 0.46f;
+            float left = pad + pos * (w - knobW - pad * 2f);
+            rect.set(left, pad, left + knobW, h - pad);
+            paint.setColor(0xFFFFFFFF);
+            canvas.drawRoundRect(rect, h * 0.22f, h * 0.22f, paint);
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            super.onDetachedFromWindow();
+            if (anim != null) anim.cancel();
+        }
+    }
+
+    /** Tombol rekam: kotak merah dengan lingkaran putih; saat merekam jadi kotak putih (berhenti). */
+    private static final class RecDot extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+        private boolean recording;
+
+        RecDot(Context c) {
+            super(c);
+        }
+
+        void setRecording(boolean value) {
+            if (recording != value) {
+                recording = value;
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth(), h = getHeight();
+            paint.setColor(0xFFFF4B4B);
+            rect.set(0, 0, w, h);
+            canvas.drawRoundRect(rect, w * 0.22f, w * 0.22f, paint);
+            paint.setColor(0xFFFFFFFF);
+            if (recording) {
+                float s = w * 0.42f;
+                rect.set((w - s) / 2f, (h - s) / 2f, (w + s) / 2f, (h + s) / 2f);
+                canvas.drawRoundRect(rect, s * 0.2f, s * 0.2f, paint);
+            } else {
+                canvas.drawCircle(w / 2f, h / 2f, w * 0.22f, paint);
+            }
+        }
     }
 }

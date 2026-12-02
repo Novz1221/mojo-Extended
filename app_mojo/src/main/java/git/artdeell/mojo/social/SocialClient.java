@@ -14,7 +14,15 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import git.artdeell.mojo.MojoApplication;
 import git.artdeell.mojo.Tools;
@@ -37,9 +45,14 @@ public final class SocialClient {
         void done(Object json, String error);
     }
 
+    /** Batas akun yang boleh didaftarkan dari satu HP. */
+    public static final int MAX_ACCOUNTS_PER_DEVICE = 2;
+
     private final SharedPreferences prefs;
+    private final Context app;
 
     public SocialClient(Context context) {
+        app = context.getApplicationContext();
         prefs = context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
@@ -99,6 +112,27 @@ public final class SocialClient {
             prefs.edit().putString(KEY_SECRET, s).apply();
         }
         return s;
+    }
+
+    /**
+     * Penanda HP ini (hash dari ANDROID_ID, tidak berubah saat aplikasi di-install ulang).
+     * Dipakai untuk membatasi jumlah akun dan room per orang. Cadangan: secret acak aplikasi.
+     */
+    public String deviceId() {
+        String id = null;
+        try {
+            id = android.provider.Settings.Secure.getString(app.getContentResolver(), android.provider.Settings.Secure.ANDROID_ID);
+        } catch (Throwable ignored) { }
+        if (id == null || id.isEmpty() || id.equals("9774d56d682e549c")) return secretHash();
+        try {
+            byte[] d = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(("mojo-device:" + id).getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (byte x : d) sb.append(String.format("%02x", x));
+            return sb.toString();
+        } catch (Exception e) {
+            return secretHash();
+        }
     }
 
     private String secretHash() {
@@ -171,29 +205,44 @@ public final class SocialClient {
                 cb.done(null, "Username sudah dipakai. Pilih yang lain, atau tekan Masuk kalau itu akunmu.");
                 return;
             }
-            MojoApplication.sExecutorService.execute(() -> {
-                String salt = newSalt();
-                String hash;
-                try {
-                    hash = hashPassword(password, salt);
-                } catch (Exception e) {
-                    Tools.runOnUiThread(() -> cb.done(null, "Gagal memproses password: " + e.getMessage()));
+            // batas akun per HP: lihat daftar akun yang sudah didaftarkan dari HP ini
+            final String dev = deviceId();
+            final String devPath = "devices/" + dev;
+            get(devPath, (dj, derr) -> {
+                // kalau database menolak membaca "devices", pendaftaran tetap jalan tanpa batas
+                if (derr == null && dj instanceof JSONObject && ((JSONObject) dj).length() >= MAX_ACCOUNTS_PER_DEVICE) {
+                    cb.done(null, "Batas " + MAX_ACCOUNTS_PER_DEVICE + " akun per HP sudah tercapai. Masuk ke salah satu akunmu.");
                     return;
                 }
-                final String h = hash;
-                Tools.runOnUiThread(() -> {
+                MojoApplication.sExecutorService.execute(() -> {
+                    String salt = newSalt();
+                    String hash;
                     try {
-                        JSONObject o = new JSONObject();
-                        o.put("n", name);
-                        o.put("a", salt);
-                        o.put("s", h);
-                        put(path, o, (j, e) -> {
-                            if (e == null) prefs.edit().putString(KEY_USER, name).apply();
-                            cb.done(e == null ? Boolean.TRUE : null, e);
-                        });
+                        hash = hashPassword(password, salt);
                     } catch (Exception e) {
-                        cb.done(null, String.valueOf(e));
+                        Tools.runOnUiThread(() -> cb.done(null, "Gagal memproses password: " + e.getMessage()));
+                        return;
                     }
+                    final String h = hash;
+                    Tools.runOnUiThread(() -> {
+                        try {
+                            JSONObject o = new JSONObject();
+                            o.put("n", name);
+                            o.put("a", salt);
+                            o.put("s", h);
+                            o.put("d", dev);
+                            put(path, o, (j, e) -> {
+                                if (e == null) {
+                                    prefs.edit().putString(KEY_USER, name).apply();
+                                    // catat akun ini di HP ini (gagal pun tidak masalah)
+                                    put(devPath + "/" + key(name), Boolean.TRUE, (j2, e2) -> { });
+                                }
+                                cb.done(e == null ? Boolean.TRUE : null, e);
+                            });
+                        } catch (Exception e) {
+                            cb.done(null, String.valueOf(e));
+                        }
+                    });
                 });
             });
         });
@@ -314,49 +363,117 @@ public final class SocialClient {
         }
     }
 
+    // Antrean jaringan sendiri (terbatas) supaya sinyal buruk tidak menumpuk ratusan request
+    // dan tidak menghabiskan thread pool bersama milik launcher/game.
+    private static final ThreadPoolExecutor NET = new ThreadPoolExecutor(
+            4, 4, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(48));
+    static {
+        NET.allowCoreThreadTimeOut(true);
+    }
+
+    /** GET yang sedang berjalan: permintaan yang sama digabung, tidak dikirim dua kali. */
+    private static final Map<String, List<Callback>> INFLIGHT = new HashMap<>();
+
+    private boolean isOnline() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT < 23) return true;
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) app.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return true;
+            android.net.Network n = cm.getActiveNetwork();
+            if (n == null) return false;
+            android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+            return nc == null || nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** Kirim hasil ke semua penunggu di thread UI. Error di dalam callback tidak boleh membuat aplikasi crash. */
+    private static void deliver(String key, Callback single, Object result, String error) {
+        Tools.runOnUiThread(() -> {
+            List<Callback> list = null;
+            if (key != null) {
+                synchronized (INFLIGHT) {
+                    list = INFLIGHT.remove(key);
+                }
+            }
+            if (list == null) {
+                list = new ArrayList<>();
+                if (single != null) list.add(single);
+            }
+            for (Callback c : list) {
+                try {
+                    c.done(result, error);
+                } catch (Throwable ignored) { }
+            }
+        });
+    }
+
     private void request(String method, String path, Object body, Callback cb) {
         final String base = getUrl();
-        MojoApplication.sExecutorService.execute(() -> {
-            Object result = null;
-            String error = null;
-            HttpURLConnection c = null;
-            try {
-                if (!base.startsWith("https://")) throw new IllegalStateException("URL database belum diatur");
-                String full = base + "/" + path + (path.contains("?") ? "" : ".json");
-                if (path.contains("?")) {
-                    int i = path.indexOf('?');
-                    full = base + "/" + path.substring(0, i) + ".json" + path.substring(i);
+        final boolean coalesce = method.equals("GET");
+        final String key = coalesce ? base + "|" + path : null;
+        if (coalesce) {
+            synchronized (INFLIGHT) {
+                List<Callback> waiting = INFLIGHT.get(key);
+                if (waiting != null) {
+                    waiting.add(cb); // request yang sama masih berjalan, ikut menunggu hasilnya
+                    return;
                 }
-                c = (HttpURLConnection) new URL(full).openConnection();
-                c.setConnectTimeout(8000);
-                c.setReadTimeout(10000);
-                c.setRequestMethod(method);
-                if (body != null) {
-                    byte[] data = (body instanceof String ? JSONObject.quote((String) body) : body.toString())
-                            .getBytes(StandardCharsets.UTF_8);
-                    c.setDoOutput(true);
-                    c.setRequestProperty("Content-Type", "application/json");
-                    try (OutputStream os = c.getOutputStream()) {
-                        os.write(data);
-                    }
-                }
-                int code = c.getResponseCode();
-                InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
-                String text = is == null ? "" : read(is);
-                if (code >= 400) {
-                    error = code == 401 || code == 403 ? "Ditolak oleh aturan database (rules)" : "HTTP " + code;
-                } else {
-                    result = parse(text);
-                }
-            } catch (Exception e) {
-                error = e.getMessage() == null ? e.toString() : e.getMessage();
-            } finally {
-                if (c != null) c.disconnect();
+                waiting = new ArrayList<>();
+                waiting.add(cb);
+                INFLIGHT.put(key, waiting);
             }
-            final Object r = result;
-            final String er = error;
-            Tools.runOnUiThread(() -> cb.done(r, er));
-        });
+        }
+        if (!isOnline()) {
+            deliver(key, cb, null, "Tidak ada koneksi internet");
+            return;
+        }
+        try {
+            NET.execute(() -> {
+                Object result = null;
+                String error = null;
+                HttpURLConnection c = null;
+                try {
+                    if (!base.startsWith("https://")) throw new IllegalStateException("URL database belum diatur");
+                    String full = base + "/" + path + (path.contains("?") ? "" : ".json");
+                    if (path.contains("?")) {
+                        int i = path.indexOf('?');
+                        full = base + "/" + path.substring(0, i) + ".json" + path.substring(i);
+                    }
+                    c = (HttpURLConnection) new URL(full).openConnection();
+                    c.setConnectTimeout(6000);
+                    c.setReadTimeout(8000);
+                    c.setRequestMethod(method);
+                    if (body != null) {
+                        byte[] data = (body instanceof String ? JSONObject.quote((String) body) : body.toString())
+                                .getBytes(StandardCharsets.UTF_8);
+                        c.setDoOutput(true);
+                        c.setRequestProperty("Content-Type", "application/json");
+                        try (OutputStream os = c.getOutputStream()) {
+                            os.write(data);
+                        }
+                    }
+                    int code = c.getResponseCode();
+                    InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
+                    String text = is == null ? "" : read(is);
+                    if (code >= 400) {
+                        error = code == 401 || code == 403 ? "Ditolak oleh aturan database (rules)" : "HTTP " + code;
+                    } else {
+                        result = parse(text);
+                    }
+                } catch (Throwable e) {
+                    error = e.getMessage() == null ? e.toString() : e.getMessage();
+                } finally {
+                    try {
+                        if (c != null) c.disconnect();
+                    } catch (Throwable ignored) { }
+                }
+                deliver(key, cb, result, error);
+            });
+        } catch (RejectedExecutionException e) {
+            deliver(key, cb, null, "Jaringan sibuk, coba lagi sebentar");
+        }
     }
 
     private static String read(InputStream is) throws Exception {

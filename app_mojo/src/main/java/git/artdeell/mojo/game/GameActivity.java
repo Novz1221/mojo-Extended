@@ -227,13 +227,26 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
         setContentView(resId);
         bindValues();
         mControlLayout.setMenuListener(this);
+        // mode Superlite: tanpa bar sosial, lirik, dan perekam layar (hemat RAM)
+        final boolean lite = git.artdeell.mojo.utils.Superlite.isOn(this);
         try {
+            if (lite) throw new IllegalStateException("superlite");
             mSocial = new git.artdeell.mojo.social.SocialOverlay(this, (android.view.ViewGroup) findViewById(android.R.id.content));
+            // setelah rekaman dimulai dari bar sosial, menu samping ditutup supaya langsung kembali ke game
+            mSocial.setCloseMenu(() -> drawerLayout.closeDrawers());
         } catch (Throwable t) {
             mSocial = null;
         }
+        // jembatan WebView untuk mod Web Screens (halaman web di dalam game); mati di mode Superlite
+        if (!lite) {
+            try {
+                git.artdeell.mojo.webbridge.WebBridgeServer.setActivity(this);
+            } catch (Throwable t) {
+                Log.e("WebBridge", "Gagal menyalakan web bridge", t);
+            }
+        }
         try {
-            if (androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
+            if (!lite && androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
                     .getBoolean(git.artdeell.mojo.social.LyricsOverlay.PREF_KEY, true)) {
                 mLyrics = new git.artdeell.mojo.social.LyricsOverlay(this, (android.view.ViewGroup) findViewById(android.R.id.content));
             }
@@ -276,9 +289,9 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
             setTitle("MojoLauncher (" + version + ")");
 
             // Menu
-            mRecorder = ScreenRecorder.attach(this);
+            if (!git.artdeell.mojo.utils.Superlite.isOn(this)) mRecorder = ScreenRecorder.attach(this);
             gameActionArrayAdapter = new GameMenuAdapter(this,
-                    getResources().getStringArray(R.array.menu_ingame), mRecorder);
+                    getResources().getStringArray(R.array.menu_ingame));
             gameActionClickListener = (parent, view, position, id) -> {
                 switch(position) {
                      case 0: dialogForceClose(GameActivity.this); break;
@@ -286,15 +299,8 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
                      case 2: dialogSendCustomKey(); break;
                      case 3: openQuickSettings(); break;
                      case 4: openCustomControls(); break;
-                     case GameMenuAdapter.POS_REC:
-                         drawerLayout.closeDrawers();
-                         mRecorder.toggle();
-                         return;
-                     case GameMenuAdapter.POS_SOURCE: mRecorder.cycleSource(); return;
-                     case GameMenuAdapter.POS_AUDIO: mRecorder.cycleAudio(); return;
-                     case GameMenuAdapter.POS_RES: mRecorder.cycleResolution(); return;
-                     case GameMenuAdapter.POS_FPS: mRecorder.cycleFps(); return;
                      case GameMenuAdapter.POS_SHOW_FPS: toggleShowFps(); return;
+                     case GameMenuAdapter.POS_LYRICS: toggleLyrics(); return;
                 }
                 drawerLayout.closeDrawers();
             };
@@ -320,6 +326,29 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
         } catch (Throwable e) {
             Tools.showError(this, e, true);
         }
+    }
+
+    /** Nyalakan / matikan seluruh overlay lirik (pill + lirik) dari menu samping. */
+    private void toggleLyrics() {
+        try {
+            android.content.SharedPreferences sp = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this);
+            boolean on = !sp.getBoolean(git.artdeell.mojo.social.LyricsOverlay.PREF_KEY, true);
+            sp.edit().putBoolean(git.artdeell.mojo.social.LyricsOverlay.PREF_KEY, on).apply();
+            if (mLyrics != null) {
+                try {
+                    mLyrics.destroy();
+                } catch (Throwable ignored) { }
+                mLyrics = null;
+            }
+            if (on) {
+                mLyrics = new git.artdeell.mojo.social.LyricsOverlay(this, (android.view.ViewGroup) findViewById(android.R.id.content), true);
+            }
+            Toast.makeText(this, on ? "Lirik: nyala" : "Lirik: mati", Toast.LENGTH_SHORT).show();
+        } catch (Throwable t) {
+            mLyrics = null;
+            Toast.makeText(this, "Lirik gagal dinyalakan: " + t, Toast.LENGTH_LONG).show();
+        }
+        gameActionArrayAdapter.notifyDataSetChanged();
     }
 
     private void toggleShowFps() {
@@ -373,12 +402,14 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
         mDrawerPullButton = findViewById(R.id.drawer_button);
         mHotbarView = findViewById(R.id.hotbar_view);
         mLoadingScreen = findViewById(R.id.main_loading_screen);
+        if(mLoadingScreen != null) git.artdeell.mojo.utils.LoadingScreenStyle.applyGameLoading(mLoadingScreen);
     }
 
     @Override
     public void onResume() {
         super.onResume();
         ContextExecutor.setActivity(this);
+        if (mLyrics != null) mLyrics.onResume();
         if(PREF_ENABLE_GYRO) mGyroControl.enable();
         PLATFORM.setHovered(true);
     }
@@ -412,6 +443,9 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
 
     @Override
     protected void onDestroy() {
+        try {
+            git.artdeell.mojo.webbridge.WebBridgeServer.clearActivity(this);
+        } catch (Throwable ignored) { }
         if (mSocial != null) mSocial.destroy();
         if (mLyrics != null) mLyrics.destroy();
         ScreenRecorder.stopNow();
@@ -524,6 +558,18 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
                 public void onButtonTransparencyChanged() {
                     mControlLayout.updateButtonOpacity();
                 }
+
+                @Override
+                public void onButtonSizeChanged() {
+                    // muat ulang tombol dengan ukuran baru (PREF_BUTTONSIZE)
+                    try {
+                        if (mControlLayout.getLayout() != null) {
+                            mControlLayout.loadLayout(mControlLayout.getLayout());
+                        }
+                    } catch (Throwable t) {
+                        Toast.makeText(GameActivity.this, "Gagal mengubah ukuran tombol: " + t, Toast.LENGTH_LONG).show();
+                    }
+                }
             };
         }
         mQuickSettingSideDialog.appear(true);
@@ -590,6 +636,7 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
                 .alpha(0f)
                 .setDuration(300)
                 .withEndAction(() -> {
+                    git.artdeell.mojo.utils.LoadingScreenStyle.release(mLoadingScreen);
                     ((ViewGroup) mLoadingScreen.getParent()).removeView(mLoadingScreen);
                     mLoadingScreen = null;
                 })
