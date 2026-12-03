@@ -41,7 +41,8 @@ public final class MusicPlayer {
     private MediaPlayer mp;
     private int index = -1;
     private int generation;
-    private boolean repeat, loading, playing;
+    private boolean repeat, loading, playing, retried;
+    private int lastPos;
     private String error, stage = "";
 
     private MusicPlayer(Context app) {
@@ -74,6 +75,27 @@ public final class MusicPlayer {
 
     public boolean isRepeat() {
         return repeat;
+    }
+
+    /** Posisi putar saat ini dalam ms, atau -1 kalau belum ada audio. */
+    public int positionMs() {
+        try {
+            if (mp == null) return -1;
+            int p = mp.getCurrentPosition();
+            lastPos = p;
+            return p;
+        } catch (IllegalStateException e) {
+            return -1;
+        }
+    }
+
+    /** Durasi audio dalam ms, atau 0 kalau belum diketahui. */
+    public int durationMs() {
+        try {
+            return mp != null ? Math.max(0, mp.getDuration()) : 0;
+        } catch (IllegalStateException e) {
+            return 0;
+        }
     }
 
     public String error() {
@@ -155,6 +177,8 @@ public final class MusicPlayer {
         index = i;
         final MusicTrack track = queue.get(i);
         releasePlayer();
+        retried = false;
+        lastPos = 0;
         loading = true;
         playing = false;
         error = null;
@@ -173,7 +197,7 @@ public final class MusicPlayer {
                 }
                 if (my != generation) return;
                 main.post(() -> {
-                    if (my == generation) start(file, my);
+                    if (my == generation) start(file, my, 0);
                 });
             } catch (Exception e) {
                 main.post(() -> {
@@ -184,7 +208,7 @@ public final class MusicPlayer {
         });
     }
 
-    private void start(File file, int my) {
+    private void start(File file, int my, int seekMs) {
         try {
             stage = "Menyiapkan audio…";
             changed();
@@ -202,9 +226,23 @@ public final class MusicPlayer {
                     return;
                 }
                 loading = false;
+                if (seekMs > 0) {
+                    try {
+                        p.seekTo(seekMs);
+                    } catch (IllegalStateException ignored) { }
+                }
                 p.start();
                 playing = true;
                 changed();
+                // catat posisi tiap detik supaya bisa dilanjutkan kalau terjadi error di tengah lagu
+                main.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (my != generation || mp != p) return;
+                        positionMs();
+                        main.postDelayed(this, 1000);
+                    }
+                }, 1000);
             });
             m.setOnCompletionListener(p -> {
                 if (my != generation) return;
@@ -216,10 +254,25 @@ public final class MusicPlayer {
                 }
             });
             m.setOnErrorListener((p, what, extra) -> {
-                if (my == generation) {
-                    file.delete();
-                    fail("Gagal memutar lagu (kode " + what + ", " + extra + ")");
+                if (my != generation) return true;
+                // error di tengah lagu: coba lanjutkan sekali dari posisi terakhir sebelum menyerah
+                int resumeAt = positionMs();
+                if (resumeAt < 0) resumeAt = lastPos;
+                if (!retried && !loading) {
+                    retried = true;
+                    releasePlayer();
+                    loading = true;
+                    playing = false;
+                    stage = "Melanjutkan lagu…";
+                    changed();
+                    final int at = resumeAt;
+                    main.post(() -> {
+                        if (my == generation) start(file, my, at);
+                    });
+                    return true;
                 }
+                file.delete(); // berkas rusak/terpotong: unduh ulang saat diputar lagi
+                fail("Gagal memutar lagu (kode " + what + ", " + extra + ")");
                 return true;
             });
             m.prepareAsync();

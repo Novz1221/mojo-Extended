@@ -842,7 +842,7 @@ public class SocialOverlay {
             lp.height = -1;
         } else if (mode == 1) {
             lp.width = Math.max((int) (dm.widthPixels * 0.29f), dp(250));
-            lp.height = (int) (dm.heightPixels * 0.70f);
+            lp.height = (int) (dm.heightPixels * 0.90f);
         } else {
             lp.width = (int) (dm.widthPixels * 0.42f);
             lp.height = -1;

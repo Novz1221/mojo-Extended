@@ -329,6 +329,11 @@ public final class YouTubeMusicApi {
             part.delete();
             throw new IOException("Audio kosong");
         }
+        if (s.length > 0 && part.length() < s.length) {
+            long have = part.length();
+            part.delete();
+            throw new IOException("Unduhan terpotong (" + have / 1024 + " dari " + s.length / 1024 + " KB), coba lagi");
+        }
         if (!part.renameTo(target)) throw new IOException("Gagal menyimpan audio");
     }
 
