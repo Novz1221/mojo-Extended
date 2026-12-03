@@ -66,7 +66,25 @@ object InnerTubeBridge {
 
     /** Memblokir; panggil dari thread latar belakang. Melempar exception kalau gagal. */
     @JvmStatic
-    fun resolve(ctx: Context, videoId: String): Resolved = runBlocking {
+    fun resolve(ctx: Context, videoId: String): Resolved = try {
+        synchronized(recent) { recent.clear() }
+        resolveInternal(ctx, videoId)
+    } catch (e: Throwable) {
+        // sertakan log terakhir innertubex supaya penyebab asli (token PO, SABR, klien ditolak) terlihat
+        val why = synchronized(recent) { recent.takeLast(3).joinToString(" | ") }
+        throw java.io.IOException((e.message ?: e.javaClass.simpleName) + if (why.isEmpty()) "" else " [$why]", e)
+    }
+
+    private val recent = ArrayList<String>()
+
+    private fun note(text: String) {
+        synchronized(recent) {
+            recent.add(text.take(110))
+            if (recent.size > 12) recent.removeAt(0)
+        }
+    }
+
+    private fun resolveInternal(ctx: Context, videoId: String): Resolved = runBlocking {
         val app = ctx.applicationContext
         val b = bundleFor(app)
         val hints = ContentHints().withStreamCapabilities(
@@ -165,6 +183,7 @@ object InnerTubeBridge {
             }
         } catch (e: Exception) {
             Log.w(TAG, "token PO gagal: ${e.message}")
+            note("token PO gagal: ${e.message}")
             null
         }
 
@@ -174,6 +193,7 @@ object InnerTubeBridge {
     private val logger = InnerTubeLogger { event ->
         val details = event.details.entries.joinToString(prefix = " [", postfix = "]") { "${it.key}=${it.value}" }
         val message = event.message + details.takeUnless { event.details.isEmpty() }.orEmpty()
+        if (event.level == InnerTubeLogLevel.WARN || event.level == InnerTubeLogLevel.ERROR) note(message)
         when (event.level) {
             InnerTubeLogLevel.DEBUG -> Log.d(event.tag, message)
             InnerTubeLogLevel.INFO -> Log.i(event.tag, message)
