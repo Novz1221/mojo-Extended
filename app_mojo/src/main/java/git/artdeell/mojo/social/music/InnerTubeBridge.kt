@@ -18,6 +18,7 @@ import com.metrolist.innertubex.extraction.YtConfigParser
 import com.metrolist.innertubex.extraction.YtConfigParserImpl
 import com.metrolist.innertubex.extraction.generateClientPlaybackNonce
 import com.metrolist.innertubex.extraction.strategy.PoTokenProviderKind
+import com.metrolist.innertubex.models.YouTubeLocale
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.compression.ContentEncoding
@@ -66,13 +67,56 @@ object InnerTubeBridge {
 
     /** Memblokir; panggil dari thread latar belakang. Melempar exception kalau gagal. */
     @JvmStatic
-    fun resolve(ctx: Context, videoId: String): Resolved = try {
-        synchronized(recent) { recent.clear() }
-        resolveInternal(ctx, videoId)
+    fun resolve(ctx: Context, videoId: String): Resolved {
+        // Percobaan 1: seperti Muzza. 2: lewati WEB_KIDS (satu-satunya klien yang dicoba tapi kosong).
+        // 3: izinkan SABR (hanya untuk melihat apakah semua klien memang SABR-only).
+        val tries = listOf(
+            Triple("a", emptySet<String>(), false),
+            Triple("b", setOf("WEB_KIDS"), false),
+            Triple("c", emptySet<String>(), true),
+        )
+        val errors = ArrayList<String>()
+        val failed = failedClients(videoId)
+        for ((label, excl, sabr) in tries) {
+            val excluded = excl + failed
+            synchronized(recent) { recent.clear() }
+            try {
+                return resolveInternal(ctx, videoId, excluded, sabr)
+            } catch (e: Throwable) {
+                val why = synchronized(recent) { recent.takeLast(2).joinToString(" | ") }
+                val msg = (e.message ?: e.javaClass.simpleName).take(140)
+                errors.add("$label: $msg" + if (why.isEmpty()) "" else " [$why]")
+            }
+        }
+        throw java.io.IOException(errors.joinToString(" ## "))
+    }
+
+    // Sama dengan InnerTubeXPlayer di Muzza: klien yang stream-nya ditolak dilewati 5 menit untuk video itu
+    private const val FAILURE_TTL_MS = 5 * 60 * 1000L
+    private class Failed(val names: Set<String>, val at: Long)
+    private val failures = java.util.concurrent.ConcurrentHashMap<String, Failed>()
+
+    private fun failedClients(videoId: String): Set<String> {
+        val f = failures[videoId] ?: return emptySet()
+        if (System.currentTimeMillis() - f.at !in 0 until FAILURE_TTL_MS) {
+            failures.remove(videoId, f)
+            return emptySet()
+        }
+        return f.names
+    }
+
+    /** Dipanggil kalau unduhan dari klien [clientName] ditolak server (403 dan sejenisnya). */
+    @JvmStatic
+    fun markClientFailed(videoId: String, clientName: String) {
+        failures.compute(videoId) { _, old -> Failed(old?.names.orEmpty() + clientName, System.currentTimeMillis()) }
+    }
+
+    /** Muat ulang konfigurasi cipher setelah stream ditolak (sama dengan Muzza). */
+    @JvmStatic
+    fun refreshAfterRejection(ctx: Context): Boolean = try {
+        runBlocking { bundleFor(ctx.applicationContext).cipherService.refreshAfterStreamRejection() }
     } catch (e: Throwable) {
-        // sertakan log terakhir innertubex supaya penyebab asli (token PO, SABR, klien ditolak) terlihat
-        val why = synchronized(recent) { recent.takeLast(3).joinToString(" | ") }
-        throw java.io.IOException((e.message ?: e.javaClass.simpleName) + if (why.isEmpty()) "" else " [$why]", e)
+        false
     }
 
     private val recent = ArrayList<String>()
@@ -84,19 +128,24 @@ object InnerTubeBridge {
         }
     }
 
-    private fun resolveInternal(ctx: Context, videoId: String): Resolved = runBlocking {
+    private fun resolveInternal(
+        ctx: Context,
+        videoId: String,
+        excluded: Set<String>,
+        sabr: Boolean,
+    ): Resolved = runBlocking {
         val app = ctx.applicationContext
         val b = bundleFor(app)
         val hints = ContentHints().withStreamCapabilities(
             allowHls = false,
-            allowSabr = false,
+            allowSabr = sabr,
             allowBoundedRange = true,
         )
         val stream = requireNotNull(
             b.extractor.extract(
                 videoId = videoId,
                 hints = hints,
-                excludedClients = emptySet<String>(),
+                excludedClients = excluded,
                 audioQuality = AudioQuality.AUTO,
                 clientPlaybackNonce = generateClientPlaybackNonce(),
             ),
@@ -138,6 +187,12 @@ object InnerTubeBridge {
                 }
             }
             val innerTubeX = InnerTubeX(httpClient)
+            // sama dengan App.kt di Muzza: negara dan bahasa mengikuti perangkat
+            val loc = java.util.Locale.getDefault()
+            innerTubeX.locale = YouTubeLocale(
+                gl = loc.country.takeIf { it.length == 2 } ?: "US",
+                hl = loc.language.takeIf { it.isNotEmpty() } ?: "en",
+            )
             val remoteStore = RemotePlayerConfigStore(httpClient, AndroidPlayerConfigRepository(app), logger)
             val cipherService = YouTubeCipherService(httpClient, remoteStore, logger)
             val extractor = InnerTubeExtractor(
