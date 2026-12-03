@@ -1,5 +1,7 @@
 plugins {
     id 'com.android.application' version '8.11.1'
+    // Kotlin dipakai untuk jembatan innertubex (mesin Muzza) di social/music/InnerTubeBridge.kt
+    id 'org.jetbrains.kotlin.android' version '2.4.21'
     id 'de.undercouch.download' version '5.6.0'
     id 'org.ajoberstar.grgit' version '5.3.2'
 }
@@ -86,7 +88,7 @@ android {
         targetSdkVersion 36
         versionCode getDateSeconds()
         versionName getVersionName()
-        multiDexEnabled false //important
+        multiDexEnabled true // innertubex + ktor + okhttp melewati batas 64K metode; kembalikan ke false kalau ada masalah lain
         resValue 'string', 'curseforge_api_key', getCFApiKey()
         resValue 'string', 'group_id', 'git.artdeell'
     }
@@ -156,8 +158,8 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
     }
 
     bundle {
@@ -181,10 +183,19 @@ android {
             useLegacyPackaging = true
         }
         pickFirst '**/libbytehook.so'
+        resources {
+            excludes += ['/META-INF/INDEX.LIST', '/META-INF/io.netty.versions.properties', '/META-INF/{AL2.0,LGPL2.1}', '/META-INF/DEPENDENCIES']
+        }
     }
 
     buildFeatures {
         buildConfig true
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 
@@ -346,6 +357,15 @@ dependencies {
     // implementation 'com.intuit.ssp:ssp-android:1.0.5'
 
     implementation 'org.tukaani:xz:1.10'
+
+    // Mesin musik Muzza: innertubex + ktor (versi sama dengan repo Muzza)
+    implementation 'com.github.MetrolistGroup.innertubex:innertubex:v0.10.0'
+    implementation 'io.ktor:ktor-client-core:3.1.2'
+    implementation 'io.ktor:ktor-client-okhttp:3.1.2'
+    implementation 'io.ktor:ktor-client-content-negotiation:3.1.2'
+    implementation 'io.ktor:ktor-client-encoding:3.1.2'
+    implementation 'io.ktor:ktor-serialization-kotlinx-json:3.1.2'
+    implementation 'org.brotli:dec:0.1.2'
     // Our version of exp4j can be built from source at
     // https://github.com/PojavLauncherTeam/exp4j
     implementation 'net.sourceforge.htmlcleaner:htmlcleaner:2.29'

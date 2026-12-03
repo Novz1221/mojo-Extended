@@ -32,3 +32,35 @@
 -keepclassmembers class git.artdeell.mojo.webbridge.** {
     @android.webkit.JavascriptInterface <methods>;
 }
+
+
+# --- Mesin musik Muzza (innertubex + ktor) ---
+-keep class com.metrolist.innertubex.** { *; }
+-keep class git.artdeell.mojo.social.music.InnerTubeBridge { *; }
+-keepattributes RuntimeVisibleAnnotations,AnnotationDefault,Signature,InnerClasses,EnclosingMethod
+-if @kotlinx.serialization.Serializable class **
+-keepclasseswithmembers class <1> {
+    static <1>$Companion Companion;
+}
+-if @kotlinx.serialization.Serializable class ** {
+    static **$* *;
+}
+-keepclasseswithmembers class <2>$<3> {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-if @kotlinx.serialization.Serializable class ** {
+    public static ** INSTANCE;
+}
+-keepclasseswithmembers class <1> {
+    public static <1> INSTANCE;
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-dontnote kotlinx.serialization.**
+-dontwarn kotlinx.serialization.internal.ClassValueReferences
+-dontwarn io.ktor.**
+-dontwarn javax.servlet.ServletContainerInitializer
+-dontwarn org.slf4j.impl.StaticLoggerBinder
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+-dontwarn java.lang.management.**

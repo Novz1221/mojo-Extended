@@ -61,11 +61,21 @@ public final class YouTubeMusicApi {
         public final String userAgent;
         /** Ukuran file dalam byte, 0 kalau tidak diketahui. */
         public final long length;
+        /** Header tambahan dari innertubex (kosong untuk jalur VR lama). */
+        final java.util.Map<String, String> headers;
+        /** Ukuran potongan unduhan; 0 = pakai bawaan. */
+        final long chunk;
 
         Stream(String url, String userAgent, long length) {
+            this(url, userAgent, length, null, 0);
+        }
+
+        Stream(String url, String userAgent, long length, java.util.Map<String, String> headers, long chunk) {
             this.url = url;
             this.userAgent = userAgent;
             this.length = length;
+            this.headers = headers;
+            this.chunk = chunk;
         }
 
         /** Salinan dengan parameter pot (PO token) di URL. */
@@ -77,7 +87,7 @@ public final class YouTubeMusicApi {
             } catch (java.io.UnsupportedEncodingException e) {
                 enc = pot;
             }
-            return new Stream(url + (url.contains("?") ? "&" : "?") + "pot=" + enc, userAgent, length);
+            return new Stream(url + (url.contains("?") ? "&" : "?") + "pot=" + enc, userAgent, length, headers, chunk);
         }
     }
 
@@ -306,6 +316,20 @@ public final class YouTubeMusicApi {
     public static void fetchAudio(android.content.Context ctx, String videoId, java.io.File target,
                                   StageCallback stage) throws IOException {
         StringBuilder reasons = new StringBuilder();
+        // Tahap 1: mesin Muzza (innertubex): klien web + token PO + cipher. Tidak dibatasi 1 MB seperti klien VR.
+        try {
+            if (stage != null) stage.onStage("Mengambil tautan lagu (Muzza)…");
+            InnerTubeBridge.Resolved r = InnerTubeBridge.resolve(ctx, videoId);
+            if (stage != null) stage.onStage("Mengunduh lagu (" + r.client + ")…");
+            String ua = r.headers.get("User-Agent");
+            if (ua == null) ua = r.headers.get("user-agent");
+            Stream ms = new Stream(r.url, ua != null ? ua : WEB_UA, r.length, r.headers, r.useChunks ? r.chunkBytes : 0);
+            download(ms, target);
+            return;
+        } catch (Throwable e) {
+            String m = e.getMessage();
+            reasons.append("Muzza: ").append(m != null ? m : e.getClass().getSimpleName()).append(". ");
+        }
         String visitorPot = null, videoPot = null;
         try {
             ensureVisitorData();
@@ -432,10 +456,10 @@ public final class YouTubeMusicApi {
         java.io.File dir = target.getParentFile();
         if (dir != null) dir.mkdirs();
         java.io.File part = new java.io.File(target.getPath() + ".part");
-        final long chunk = CHUNK_BYTES;
+        final long chunk = s.chunk > 0 ? s.chunk : CHUNK_BYTES;
         long pos = 0;
         long total = s.length;
-        final String who = s.userAgent.contains("vr") ? "VR" : "iOS";
+        final String who = s.headers != null ? "Muzza" : s.userAgent.contains("vr") ? "VR" : "iOS";
         String lastProblem = "";
         try (OutputStream out = new java.io.FileOutputStream(part)) {
             byte[] buf = new byte[16384];
@@ -446,7 +470,7 @@ public final class YouTubeMusicApi {
                 int mode = fails % 3; // 0 = header saja (cara Muzza), 1 = URL + header, 2 = URL saja
                 String url = s.url;
                 if (mode != 0) url += (url.contains("?") ? "&" : "?") + "range=" + pos + "-" + end;
-                HttpURLConnection c = open(url, s.userAgent);
+                HttpURLConnection c = open(url, s);
                 long got = 0;
                 try {
                     if (mode != 2) c.setRequestProperty("Range", "bytes=" + pos + "-" + end);
@@ -523,11 +547,24 @@ public final class YouTubeMusicApi {
         return c;
     }
 
+    private static HttpURLConnection open(String url, Stream s) throws IOException {
+        HttpURLConnection c = open(url, s.userAgent);
+        if (s.headers != null) {
+            for (java.util.Map.Entry<String, String> h : s.headers.entrySet()) {
+                String k = h.getKey();
+                if (k == null || h.getValue() == null) continue;
+                if (k.equalsIgnoreCase("Range") || k.equalsIgnoreCase("Accept-Encoding")) continue;
+                c.setRequestProperty(k, h.getValue());
+            }
+        }
+        return c;
+    }
+
     /** Unduh seluruh file dengan satu permintaan: URL + &range=0-<ukuran>, tanpa header Range. */
     private static long downloadRangeParam(Stream s, java.io.File part) throws IOException {
         long end = s.length > 0 ? s.length : 10_000_000L;
         String url = s.url + (s.url.contains("?") ? "&" : "?") + "range=0-" + end;
-        HttpURLConnection c = open(url, s.userAgent);
+        HttpURLConnection c = open(url, s);
         long got = 0;
         try {
             int code = c.getResponseCode();
@@ -550,7 +587,7 @@ public final class YouTubeMusicApi {
     }
 
     private static long downloadWhole(Stream s, OutputStream out, byte[] buf) throws IOException {
-        HttpURLConnection c = open(s.url, s.userAgent);
+        HttpURLConnection c = open(s.url, s);
         try {
             int code = c.getResponseCode();
             if (code / 100 != 2) throw new IOException("Server audio menjawab HTTP " + code + " (tanpa rentang)");
