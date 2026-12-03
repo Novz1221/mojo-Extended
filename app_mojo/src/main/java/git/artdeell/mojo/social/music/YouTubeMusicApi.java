@@ -57,6 +57,18 @@ public final class YouTubeMusicApi {
             this.userAgent = userAgent;
             this.length = length;
         }
+
+        /** Salinan dengan parameter pot (PO token) di URL. */
+        Stream withPot(String pot) {
+            if (pot == null) return this;
+            String enc;
+            try {
+                enc = java.net.URLEncoder.encode(pot, "UTF-8");
+            } catch (java.io.UnsupportedEncodingException e) {
+                enc = pot;
+            }
+            return new Stream(url + (url.contains("?") ? "&" : "?") + "pot=" + enc, userAgent, length);
+        }
     }
 
     private YouTubeMusicApi() {}
@@ -233,7 +245,7 @@ public final class YouTubeMusicApi {
         IOException last = null;
         for (int v = 0; v < CLIENT_COUNT; v++) {
             try {
-                Stream s = resolveWith(videoId, v);
+                Stream s = resolveWith(videoId, v, null);
                 if (s != null) return s;
             } catch (IOException e) {
                 last = e;
@@ -242,24 +254,56 @@ public final class YouTubeMusicApi {
         throw last != null ? last : new IOException("Lagu ini tidak bisa diputar");
     }
 
+    private static String cachedPotVisitor, cachedPot;
+
     /**
-     * Ambil lalu unduh audio ke [target]. Kalau satu klien gagal (tidak ada URL, atau unduhan ditolak
-     * server), klien berikutnya dicoba; pesan error akhir memuat alasan tiap klien.
+     * Ambil lalu unduh audio ke [target]. Mencetak PO token lewat WebView (BotGuard), lalu tiap klien
+     * dicoba dengan token terikat ID video, token terikat visitorData, dan terakhir tanpa token.
+     * Pesan error akhir memuat alasan tiap percobaan.
      */
-    public static void fetchAudio(String videoId, java.io.File target, StageCallback stage) throws IOException {
+    public static void fetchAudio(android.content.Context ctx, String videoId, java.io.File target,
+                                  StageCallback stage) throws IOException {
         StringBuilder reasons = new StringBuilder();
+        String visitorPot = null, videoPot = null;
+        try {
+            ensureVisitorData();
+            if (visitorData != null) {
+                if (stage != null) stage.onStage("Menyiapkan token PO (bisa 5-15 detik)…");
+                synchronized (YouTubeMusicApi.class) {
+                    if (!visitorData.equals(cachedPotVisitor)) {
+                        cachedPot = PoTokenProvider.mint(ctx, visitorData);
+                        cachedPotVisitor = visitorData;
+                    }
+                    visitorPot = cachedPot;
+                }
+                videoPot = PoTokenProvider.mint(ctx, videoId);
+            } else {
+                reasons.append("PO token: visitorData tidak ada. ");
+            }
+        } catch (IOException e) {
+            reasons.append("PO token: ").append(e.getMessage()).append(". ");
+        }
         for (int v = 0; v < CLIENT_COUNT; v++) {
             String label = clientLabel(v);
             try {
                 if (stage != null) stage.onStage("Mengambil tautan lagu (" + label + ")…");
-                Stream s = resolveWith(videoId, v);
+                Stream s = resolveWith(videoId, v, visitorPot);
                 if (s == null) {
                     reasons.append(label).append(": tidak ada format audio. ");
                     continue;
                 }
-                if (stage != null) stage.onStage("Mengunduh lagu (" + label + ")…");
-                download(s, target);
-                return;
+                String[] pots = {videoPot, visitorPot, null};
+                String[] names = {"pot video", "pot visitor", "tanpa pot"};
+                for (int i = 0; i < pots.length; i++) {
+                    if (pots[i] == null && i < 2) continue;
+                    if (stage != null) stage.onStage("Mengunduh lagu (" + label + ", " + names[i] + ")…");
+                    try {
+                        download(s.withPot(pots[i]), target);
+                        return;
+                    } catch (IOException e) {
+                        reasons.append(label).append('/').append(names[i]).append(": ").append(e.getMessage()).append(". ");
+                    }
+                }
             } catch (IOException e) {
                 reasons.append(label).append(": ").append(e.getMessage()).append(". ");
             }
@@ -271,7 +315,7 @@ public final class YouTubeMusicApi {
         void onStage(String text);
     }
 
-    private static Stream resolveWith(String videoId, int variant) throws IOException {
+    private static Stream resolveWith(String videoId, int variant, String sessionPot) throws IOException {
         try {
             boolean vr = variant < VR_VERSIONS.length;
             ensureVisitorData();
@@ -295,6 +339,9 @@ public final class YouTubeMusicApi {
                     .put("videoId", videoId)
                     .put("contentCheckOk", true)
                     .put("racyCheckOk", true);
+            if (sessionPot != null) {
+                body.put("serviceIntegrityDimensions", new JSONObject().put("poToken", sessionPot));
+            }
             JSONObject res = new JSONObject(post(PLAYER_URL, body.toString(), ua, null));
             JSONObject status = res.optJSONObject("playabilityStatus");
             if (status != null && !"OK".equals(status.optString("status"))) {

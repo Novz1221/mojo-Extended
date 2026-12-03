@@ -200,7 +200,7 @@ public final class MusicPlayer {
                 File dir = new File(app.getCacheDir(), "music");
                 File file = new File(dir, track.id.replaceAll("[^A-Za-z0-9_-]", "_") + ".m4a");
                 if (!file.isFile() || file.length() == 0) {
-                    YouTubeMusicApi.fetchAudio(track.id, file, text -> setStage(my, text));
+                    YouTubeMusicApi.fetchAudio(app, track.id, file, text -> setStage(my, text));
                     prune(dir);
                 }
                 if (my != generation) return;
