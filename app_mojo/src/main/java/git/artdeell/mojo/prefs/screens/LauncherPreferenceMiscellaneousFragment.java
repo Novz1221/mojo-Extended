@@ -46,25 +46,8 @@ public class LauncherPreferenceMiscellaneousFragment extends LauncherPreferenceF
             }
     );
 
-    private final ActivityResultLauncher<String> mLoadingImageLauncher = registerForActivityResult(
-            new ActivityResultContracts.GetContent(), (uri) -> {
-                if(uri == null) return;
-                Context appContext = requireContext().getApplicationContext();
-                MojoApplication.sExecutorService.submit(() -> {
-                    boolean saved = LoadingScreenStyle.saveImage(appContext, uri);
-                    Tools.runOnUiThread(() -> {
-                        Toast.makeText(appContext,
-                                saved ? R.string.pref_loading_image_saved : R.string.pref_loading_image_failed,
-                                Toast.LENGTH_SHORT).show();
-                        if(saved && isAdded()) {
-                            requirePreference(LoadingScreenStyle.KEY_BG_MODE, ListPreference.class)
-                                    .setValue(LoadingScreenStyle.MODE_IMAGE);
-                            updateLoadingVisibility();
-                        }
-                    });
-                });
-            }
-    );
+    // seluruh menu Layar loading ada di LoadingScreenStyle.java
+    private final LoadingScreenStyle.PrefsController mLoading = new LoadingScreenStyle.PrefsController(this);
 
     @Override
     public void onCreatePreferences(Bundle b, String str) {
@@ -79,50 +62,14 @@ public class LauncherPreferenceMiscellaneousFragment extends LauncherPreferenceF
         setupCacheClearPreference();
         setupMicrophoneRequestPreference();
         setupLyricsAccessPreference();
-        setupLoadingScreenPreferences();
+        mLoading.attach(getPreferenceScreen());
         updateVisibility();
     }
 
     private void updateVisibility(){
         requirePreference("microphoneAccessRequest").setVisible(!getLauncherActivity().checkForPermissionRationale(33, Manifest.permission.RECORD_AUDIO));
         requirePreference("clearMetadataCache").setVisible(new File(Tools.DIR_CACHE, "string_cache").exists());
-        updateLoadingVisibility();
-    }
-
-    private void updateLoadingVisibility() {
-        updateLoadingVisibility(requirePreference(LoadingScreenStyle.KEY_BG_MODE, ListPreference.class).getValue());
-    }
-
-    private void updateLoadingVisibility(String mode) {
-        boolean image = LoadingScreenStyle.MODE_IMAGE.equals(mode);
-        requirePreference(LoadingScreenStyle.KEY_BG_COLOR).setVisible(LoadingScreenStyle.MODE_COLOR.equals(mode));
-        requirePreference("loadingBgImagePick").setVisible(image);
-        requirePreference("loadingBgImageClear").setVisible(image && LoadingScreenStyle.hasImage(requireContext()));
-    }
-
-    private void setupLoadingScreenPreferences() {
-        requirePreference(LoadingScreenStyle.KEY_BG_MODE).setOnPreferenceChangeListener((preference, value) -> {
-            updateLoadingVisibility((String) value);
-            return true;
-        });
-        requirePreference(LoadingScreenStyle.KEY_BG_COLOR, EditTextPreference.class)
-                .setOnPreferenceChangeListener((preference, value) -> {
-                    if(LoadingScreenStyle.isValidColor((String) value)) return true;
-                    Toast.makeText(requireContext(), R.string.pref_loading_color_invalid, Toast.LENGTH_LONG).show();
-                    return false;
-                });
-        requirePreference("loadingBgImagePick").setOnPreferenceClickListener(preference -> {
-            mLoadingImageLauncher.launch("image/*");
-            return true;
-        });
-        requirePreference("loadingBgImageClear").setOnPreferenceClickListener(preference -> {
-            LoadingScreenStyle.clearImage(requireContext());
-            requirePreference(LoadingScreenStyle.KEY_BG_MODE, ListPreference.class)
-                    .setValue(LoadingScreenStyle.MODE_DEFAULT);
-            Toast.makeText(requireContext(), R.string.pref_loading_image_cleared, Toast.LENGTH_SHORT).show();
-            updateLoadingVisibility();
-            return true;
-        });
+        mLoading.refresh();
     }
 
     @Override
