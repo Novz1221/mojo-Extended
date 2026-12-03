@@ -61,6 +61,20 @@ public final class YouTubeMusicApi {
 
     private YouTubeMusicApi() {}
 
+    /**
+     * ID pengunjung dari YouTube (didapat dari respons pertama). Tanpa ini permintaan pemutaran dianggap
+     * "dingin" dan sering ditolak dengan "Sign in to confirm you're not a bot".
+     */
+    private static volatile String visitorData;
+    private static final Pattern VISITOR = Pattern.compile("\"visitorData\"\\s*:\\s*\"([^\"]+)\"");
+
+    private static void ensureVisitorData() {
+        if (visitorData != null) return;
+        try {
+            search("a"); // respons pencarian memuat visitorData
+        } catch (IOException ignored) { }
+    }
+
     // ------------------------------------------------------------------ pencarian
 
     public static List<MusicTrack> search(String query) throws IOException {
@@ -260,7 +274,9 @@ public final class YouTubeMusicApi {
     private static Stream resolveWith(String videoId, int variant) throws IOException {
         try {
             boolean vr = variant < VR_VERSIONS.length;
+            ensureVisitorData();
             JSONObject client = new JSONObject().put("hl", "en").put("gl", "US");
+            if (visitorData != null) client.put("visitorData", visitorData);
             String ua;
             if (vr) {
                 String ver = VR_VERSIONS[variant];
@@ -426,6 +442,8 @@ public final class YouTubeMusicApi {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setRequestProperty("User-Agent", userAgent);
+            String vd = visitorData;
+            if (vd != null) conn.setRequestProperty("X-Goog-Visitor-Id", vd);
             if (origin != null) {
                 conn.setRequestProperty("Origin", origin);
                 conn.setRequestProperty("Referer", origin + "/");
@@ -440,7 +458,12 @@ public final class YouTubeMusicApi {
                 byte[] buf = new byte[8192];
                 int n;
                 while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-                return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+                String text = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+                if (visitorData == null) {
+                    java.util.regex.Matcher m = VISITOR.matcher(text);
+                    if (m.find()) visitorData = m.group(1);
+                }
+                return text;
             }
         } finally {
             conn.disconnect();
