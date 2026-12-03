@@ -309,8 +309,12 @@ public final class MusicPanel {
         title.setText(t != null ? t.title : "BELUM ADA LAGU");
         if (player.error() != null) {
             artist.setTextColor(C_ERROR);
+            artist.setTextSize(10);
+            artist.setMaxLines(8);
             artist.setText(player.error());
         } else {
+            artist.setTextSize(13);
+            artist.setMaxLines(3);
             artist.setTextColor(C_SUB);
             if (player.isLoading()) artist.setText(player.stage().isEmpty() ? "Memuat…" : player.stage());
             else artist.setText(t != null ? t.artist : "Ketuk tombol cari untuk memilih lagu");

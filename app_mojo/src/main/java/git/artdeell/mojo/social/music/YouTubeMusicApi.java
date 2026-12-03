@@ -33,8 +33,9 @@ public final class YouTubeMusicApi {
     private static final String WEB_REMIX_VERSION = "1.20250310.01.00";
     private static final String WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
 
-    private static final String VR_VERSION = "1.61.48";
-    private static final String VR_UA = "com.google.android.apps.youtube.vr.oculus/" + VR_VERSION
+    /** Versi klien Android VR yang dicoba berurutan (YouTube kadang menolak versi lama). */
+    private static final String[] VR_VERSIONS = {"1.65.10", "1.61.48"};
+    private static final String VR_UA_FMT = "com.google.android.apps.youtube.vr.oculus/%s"
             + " (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
     private static final String IOS_VERSION = "20.10.4";
     private static final String IOS_UA = "com.google.ios.youtube/" + IOS_VERSION
@@ -206,13 +207,19 @@ public final class YouTubeMusicApi {
 
     // ------------------------------------------------------------------ pemutaran
 
-    /** Ambil URL audio. Mencoba klien Android VR dulu, lalu iOS. */
+    /** Jumlah klien yang dicoba: VR (tiap versi) lalu iOS. */
+    private static final int CLIENT_COUNT = VR_VERSIONS.length + 1;
+
+    private static String clientLabel(int variant) {
+        return variant < VR_VERSIONS.length ? "VR " + VR_VERSIONS[variant] : "iOS";
+    }
+
+    /** Ambil URL audio dari klien pertama yang berhasil. */
     public static Stream resolve(String videoId) throws IOException {
         IOException last = null;
-        for (int attempt = 0; attempt < 2; attempt++) {
-            boolean vr = attempt == 0;
+        for (int v = 0; v < CLIENT_COUNT; v++) {
             try {
-                Stream s = resolveWith(videoId, vr);
+                Stream s = resolveWith(videoId, v);
                 if (s != null) return s;
             } catch (IOException e) {
                 last = e;
@@ -221,15 +228,46 @@ public final class YouTubeMusicApi {
         throw last != null ? last : new IOException("Lagu ini tidak bisa diputar");
     }
 
-    private static Stream resolveWith(String videoId, boolean vr) throws IOException {
+    /**
+     * Ambil lalu unduh audio ke [target]. Kalau satu klien gagal (tidak ada URL, atau unduhan ditolak
+     * server), klien berikutnya dicoba; pesan error akhir memuat alasan tiap klien.
+     */
+    public static void fetchAudio(String videoId, java.io.File target, StageCallback stage) throws IOException {
+        StringBuilder reasons = new StringBuilder();
+        for (int v = 0; v < CLIENT_COUNT; v++) {
+            String label = clientLabel(v);
+            try {
+                if (stage != null) stage.onStage("Mengambil tautan lagu (" + label + ")…");
+                Stream s = resolveWith(videoId, v);
+                if (s == null) {
+                    reasons.append(label).append(": tidak ada format audio. ");
+                    continue;
+                }
+                if (stage != null) stage.onStage("Mengunduh lagu (" + label + ")…");
+                download(s, target);
+                return;
+            } catch (IOException e) {
+                reasons.append(label).append(": ").append(e.getMessage()).append(". ");
+            }
+        }
+        throw new IOException(reasons.toString().trim());
+    }
+
+    public interface StageCallback {
+        void onStage(String text);
+    }
+
+    private static Stream resolveWith(String videoId, int variant) throws IOException {
         try {
+            boolean vr = variant < VR_VERSIONS.length;
             JSONObject client = new JSONObject().put("hl", "en").put("gl", "US");
             String ua;
             if (vr) {
-                client.put("clientName", "ANDROID_VR").put("clientVersion", VR_VERSION)
+                String ver = VR_VERSIONS[variant];
+                client.put("clientName", "ANDROID_VR").put("clientVersion", ver)
                         .put("deviceMake", "Oculus").put("deviceModel", "Quest 3")
                         .put("osName", "Android").put("osVersion", "12L").put("androidSdkVersion", 32);
-                ua = VR_UA;
+                ua = String.format(VR_UA_FMT, ver);
             } else {
                 client.put("clientName", "IOS").put("clientVersion", IOS_VERSION)
                         .put("deviceMake", "Apple").put("deviceModel", "iPhone16,2")
@@ -285,7 +323,7 @@ public final class YouTubeMusicApi {
         final long chunk = 1024L * 1024; // 10 MB ditolak (HTTP 403) di perangkat uji; 1 MB terbukti diterima
         long pos = 0;
         long total = s.length;
-        final String who = s.userAgent.contains("vr") ? "klien VR" : "klien iOS";
+        final String who = s.userAgent.contains("vr") ? "VR" : "iOS";
         String lastProblem = "";
         try (OutputStream out = new java.io.FileOutputStream(part)) {
             byte[] buf = new byte[16384];
