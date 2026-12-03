@@ -292,10 +292,10 @@ public final class YouTubeMusicApi {
                     reasons.append(label).append(": tidak ada format audio. ");
                     continue;
                 }
-                String[] pots = {videoPot, visitorPot, null};
-                String[] names = {"pot video", "pot visitor", "tanpa pot"};
+                String[] pots = {null, videoPot, visitorPot};
+                String[] names = {"tanpa pot", "pot video", "pot visitor"};
                 for (int i = 0; i < pots.length; i++) {
-                    if (pots[i] == null && i < 2) continue;
+                    if (pots[i] == null && i > 0) continue;
                     if (stage != null) stage.onStage("Mengunduh lagu (" + label + ", " + names[i] + ")…");
                     try {
                         download(s.withPot(pots[i]), target);
@@ -388,6 +388,19 @@ public final class YouTubeMusicApi {
         long total = s.length;
         final String who = s.userAgent.contains("vr") ? "VR" : "iOS";
         String lastProblem = "";
+        // Cara Muzza: satu permintaan untuk seluruh file lewat parameter range=0-<ukuran> di URL
+        // (tanpa header Range). Kalau cara ini berhasil, potongan 1 MB tidak dipakai sama sekali.
+        try {
+            long got = downloadRangeParam(s, part);
+            if (got > 0 && (total <= 0 || got >= total)) {
+                if (!part.renameTo(target)) throw new IOException("Gagal menyimpan audio");
+                return;
+            }
+            lastProblem = "satu permintaan hanya dapat " + got / 1024 + " KB";
+        } catch (IOException e) {
+            if (e.getMessage() != null && e.getMessage().startsWith("Gagal menyimpan")) throw e;
+            lastProblem = "satu permintaan: " + e.getMessage();
+        }
         try (OutputStream out = new java.io.FileOutputStream(part)) {
             byte[] buf = new byte[16384];
             int fails = 0; // percobaan beruntun tanpa kemajuan
@@ -454,6 +467,35 @@ public final class YouTubeMusicApi {
                     + (lastProblem.isEmpty() ? "" : ", " + lastProblem) + ")");
         }
         if (!part.renameTo(target)) throw new IOException("Gagal menyimpan audio");
+    }
+
+    /** Unduh seluruh file dengan satu permintaan: URL + &range=0-<ukuran>, tanpa header Range. */
+    private static long downloadRangeParam(Stream s, java.io.File part) throws IOException {
+        long end = s.length > 0 ? s.length : 10_000_000L;
+        String url = s.url + (s.url.contains("?") ? "&" : "?") + "range=0-" + end;
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        long got = 0;
+        try {
+            c.setConnectTimeout(TIMEOUT_MS);
+            c.setReadTimeout(TIMEOUT_MS);
+            c.setRequestProperty("User-Agent", s.userAgent);
+            int code = c.getResponseCode();
+            if (code / 100 != 2) throw new IOException("HTTP " + code);
+            try (InputStream in = c.getInputStream();
+                 OutputStream out = new java.io.FileOutputStream(part)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                    got += n;
+                }
+            } catch (IOException e) {
+                throw new IOException("putus di " + got / 1024 + " KB");
+            }
+            return got;
+        } finally {
+            c.disconnect();
+        }
     }
 
     private static long downloadWhole(Stream s, OutputStream out, byte[] buf) throws IOException {
