@@ -274,51 +274,68 @@ public final class YouTubeMusicApi {
     }
 
     /**
-     * Unduh audio ke [target] per potongan 1 MB. YouTube membatasi permintaan yang tidak berpotongan,
-     * sehingga pemutar bawaan Android sering menggantung kalau membuka URL-nya langsung.
+     * Unduh audio ke [target]. YouTube kadang menolak potongan kedua dengan HTTP 416 / badan kosong,
+     * jadi tiap potongan dicoba dengan tiga cara (rentang di URL + header, hanya header, hanya URL)
+     * dan unduhan yang terputus dilanjutkan dari byte terakhir.
      */
     public static void download(Stream s, java.io.File target) throws IOException {
         java.io.File dir = target.getParentFile();
         if (dir != null) dir.mkdirs();
         java.io.File part = new java.io.File(target.getPath() + ".part");
-        final long chunk = 1024 * 1024;
+        final long chunk = 10L * 1024 * 1024;
         long pos = 0;
         long total = s.length;
+        String lastProblem = "";
         try (OutputStream out = new java.io.FileOutputStream(part)) {
             byte[] buf = new byte[16384];
+            int fails = 0; // percobaan beruntun tanpa kemajuan
             while (total <= 0 || pos < total) {
                 long end = pos + chunk - 1;
                 if (total > 0 && end >= total) end = total - 1;
-                String url = s.url + (s.url.contains("?") ? "&" : "?") + "range=" + pos + "-" + end;
+                int mode = fails % 3; // 0 = URL+header, 1 = header saja, 2 = URL saja
+                String url = s.url;
+                if (mode != 1) url += (url.contains("?") ? "&" : "?") + "range=" + pos + "-" + end;
                 HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                long got = 0;
                 try {
                     c.setConnectTimeout(TIMEOUT_MS);
                     c.setReadTimeout(TIMEOUT_MS);
                     c.setRequestProperty("User-Agent", s.userAgent);
-                    c.setRequestProperty("Range", "bytes=" + pos + "-" + end);
+                    if (mode != 2) c.setRequestProperty("Range", "bytes=" + pos + "-" + end);
                     int code = c.getResponseCode();
-                    if (code == 416) {
-                        // 416 setelah ada data = akhir file tercapai
-                        if (pos > 0) break;
-                        // potongan pertama ditolak: ambil seluruh file dalam satu permintaan tanpa rentang
+                    if (code == 416 && pos == 0) {
                         c.disconnect();
                         pos = downloadWhole(s, out, buf);
                         break;
                     }
-                    if (code / 100 != 2) throw new IOException("Server audio menjawab HTTP " + code);
-                    long got = 0;
-                    try (InputStream in = c.getInputStream()) {
-                        int n;
-                        while ((n = in.read(buf)) > 0) {
-                            out.write(buf, 0, n);
-                            got += n;
+                    if (code == 416 && total <= 0) break; // tanpa ukuran: 416 = sudah sampai akhir
+                    if (code / 100 != 2) {
+                        lastProblem = "HTTP " + code + " di " + pos / 1024 + " KB";
+                    } else if (mode == 1 && code == 200 && pos > 0) {
+                        lastProblem = "server mengabaikan rentang di " + pos / 1024 + " KB"; // jangan tempel dari awal lagi
+                    } else {
+                        try (InputStream in = c.getInputStream()) {
+                            int n;
+                            while ((n = in.read(buf)) > 0) {
+                                out.write(buf, 0, n);
+                                got += n;
+                            }
+                        } catch (IOException e) {
+                            lastProblem = "koneksi putus di " + (pos + got) / 1024 + " KB";
                         }
                     }
-                    if (got == 0) break;
-                    pos += got;
-                    if (total <= 0 && got < chunk) break;
+                } catch (IOException e) {
+                    lastProblem = "koneksi gagal di " + pos / 1024 + " KB";
                 } finally {
                     c.disconnect();
+                }
+                if (got > 0) {
+                    pos += got;
+                    fails = 0;
+                    if (total <= 0 && got < chunk) break;
+                } else {
+                    if (total <= 0) break;
+                    if (++fails >= 6) break; // dua putaran penuh tiga cara tanpa hasil
                 }
             }
         } catch (IOException e) {
@@ -327,12 +344,12 @@ public final class YouTubeMusicApi {
         }
         if (pos == 0) {
             part.delete();
-            throw new IOException("Audio kosong");
+            throw new IOException("Audio kosong" + (lastProblem.isEmpty() ? "" : " (" + lastProblem + ")"));
         }
-        if (s.length > 0 && part.length() < s.length) {
-            long have = part.length();
+        if (s.length > 0 && pos < s.length) {
             part.delete();
-            throw new IOException("Unduhan terpotong (" + have / 1024 + " dari " + s.length / 1024 + " KB), coba lagi");
+            throw new IOException("Unduhan terpotong (" + pos / 1024 + " dari " + s.length / 1024 + " KB"
+                    + (lastProblem.isEmpty() ? "" : ", " + lastProblem) + ")");
         }
         if (!part.renameTo(target)) throw new IOException("Gagal menyimpan audio");
     }

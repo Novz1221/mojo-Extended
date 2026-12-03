@@ -237,7 +237,12 @@ public final class MusicPanel {
         seek.setMax(1000);
         seek.setPadding(dp(8), 0, dp(8), 0);
         seek.setProgressTintList(android.content.res.ColorStateList.valueOf(C_BLUE));
-        seek.setThumbTintList(android.content.res.ColorStateList.valueOf(C_BLUE));
+        GradientDrawable thumb = new GradientDrawable();
+        thumb.setShape(GradientDrawable.OVAL);
+        thumb.setColor(C_BLUE);
+        thumb.setSize(dp(14), dp(14));
+        seek.setThumb(thumb);
+        seek.setSplitTrack(false);
         seek.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(C_ROW));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
