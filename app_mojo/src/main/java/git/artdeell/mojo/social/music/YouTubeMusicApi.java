@@ -282,9 +282,10 @@ public final class YouTubeMusicApi {
         java.io.File dir = target.getParentFile();
         if (dir != null) dir.mkdirs();
         java.io.File part = new java.io.File(target.getPath() + ".part");
-        final long chunk = 10L * 1024 * 1024;
+        final long chunk = 1024L * 1024; // 10 MB ditolak (HTTP 403) di perangkat uji; 1 MB terbukti diterima
         long pos = 0;
         long total = s.length;
+        final String who = s.userAgent.contains("vr") ? "klien VR" : "klien iOS";
         String lastProblem = "";
         try (OutputStream out = new java.io.FileOutputStream(part)) {
             byte[] buf = new byte[16384];
@@ -310,7 +311,7 @@ public final class YouTubeMusicApi {
                     }
                     if (code == 416 && total <= 0) break; // tanpa ukuran: 416 = sudah sampai akhir
                     if (code / 100 != 2) {
-                        lastProblem = "HTTP " + code + " di " + pos / 1024 + " KB";
+                        lastProblem = who + ": HTTP " + code + " di " + pos / 1024 + " KB (mode " + mode + ")";
                     } else if (mode == 1 && code == 200 && pos > 0) {
                         lastProblem = "server mengabaikan rentang di " + pos / 1024 + " KB"; // jangan tempel dari awal lagi
                     } else {
