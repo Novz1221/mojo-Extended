@@ -146,6 +146,10 @@ public class LyricsOverlay {
     private List<LyricsClient.Line> lines;
     private Runnable pendingFetch;
 
+    // sumber internal: pemutar Musik di dalam Mojo (tanpa akses notifikasi)
+    private boolean internal;
+    private final git.artdeell.mojo.social.music.MusicPlayer.Listener musicCb = () -> h.post(this::syncInternal);
+
     // lirik yang sedang tampil
     private int curLine = -2, shown, slotIdx;
     private List<Word> curWords;
@@ -198,7 +202,71 @@ public class LyricsOverlay {
         lp.topMargin = dp(6);
         root.addView(pill, lp);
         pill.setVisibility(View.GONE);
+        try {
+            git.artdeell.mojo.social.music.MusicPlayer.get(act).addListener(musicCb);
+        } catch (Throwable ignored) { }
+        syncInternal();
         start();
+    }
+
+    /** Ikuti pemutar Musik bawaan Mojo: judul, posisi, dan status putar dibaca langsung darinya. */
+    private void syncInternal() {
+        try {
+            git.artdeell.mojo.social.music.MusicPlayer mpl = git.artdeell.mojo.social.music.MusicPlayer.get(act);
+            git.artdeell.mojo.social.music.MusicTrack t = mpl.current();
+            if (t == null) {
+                if (internal) {
+                    internal = false;
+                    ctrl = null;
+                    playing = false;
+                    title = artist = album = "";
+                    lyricsKey = null;
+                    lines = null;
+                    cancelFetch();
+                    clearWords();
+                    pillKey = "";
+                    updatePill();
+                    updateTicker();
+                    if (msm != null) pick(msm.getActiveSessions(listener));
+                }
+                return;
+            }
+            if (!internal) {
+                internal = true;
+                if (ctrl != null && ctrlCb != null) {
+                    try {
+                        ctrl.unregisterCallback(ctrlCb);
+                    } catch (Throwable ignored) { }
+                }
+                ctrl = null;
+            }
+            started = true;
+            long dur = 0;
+            try {
+                String[] parts = t.duration.trim().split(":");
+                for (String part : parts) dur = dur * 60 + Long.parseLong(part.trim());
+                dur *= 1000;
+            } catch (Exception e) {
+                dur = 0;
+            }
+            if (dur <= 0) dur = mpl.durationMs();
+            boolean wasPlaying = playing;
+            long predicted = position();
+            playing = mpl.isPlaying();
+            int pos = mpl.positionMs();
+            basePos = Math.max(0, pos);
+            baseAt = SystemClock.elapsedRealtime();
+            speed = 1f;
+            title = nz(t.title);
+            artist = nz(t.artist);
+            album = "";
+            durMs = dur;
+            applyMeta();
+            if (playing != wasPlaying || Math.abs(position() - predicted) > 1500) curLine = -2;
+            updateTicker();
+        } catch (Throwable ignored) {
+            // jangan sampai lirik membuat game crash
+        }
     }
 
     // ---- tampilan pill ----
@@ -278,8 +346,8 @@ public class LyricsOverlay {
             pillText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
             pillText.setText(sb);
             try {
-                if (ctrl != null) {
-                    Drawable d = act.getPackageManager().getApplicationIcon(ctrl.getPackageName());
+                if (ctrl != null || internal) {
+                    Drawable d = act.getPackageManager().getApplicationIcon(ctrl != null ? ctrl.getPackageName() : act.getPackageName());
                     icon.setImageDrawable(d);
                 }
             } catch (Throwable ignored) {
@@ -365,7 +433,8 @@ public class LyricsOverlay {
 
     private void start() {
         if (!hasAccess()) {
-            promptAccess();
+            // pemutar Musik bawaan tidak butuh akses notifikasi, jadi jangan menanyakannya saat itu aktif
+            if (!internal) promptAccess();
             return;
         }
         try {
@@ -376,11 +445,12 @@ public class LyricsOverlay {
             started = true;
             pick(msm.getActiveSessions(listener));
         } catch (Throwable t) {
-            started = false;
+            started = internal;
         }
     }
 
     private void pick(List<MediaController> list) {
+        if (internal) return;
         MediaController chosen = null;
         if (list != null) {
             for (MediaController c : list) {
@@ -454,6 +524,7 @@ public class LyricsOverlay {
     }
 
     private void readMeta() {
+        if (internal) return;
         MediaMetadata m = ctrl == null ? null : ctrl.getMetadata();
         if (m == null) return;
         title = nz(m.getString(MediaMetadata.METADATA_KEY_TITLE));
@@ -461,7 +532,11 @@ public class LyricsOverlay {
         if (artist.isEmpty()) artist = nz(m.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST));
         album = nz(m.getString(MediaMetadata.METADATA_KEY_ALBUM));
         durMs = m.getLong(MediaMetadata.METADATA_KEY_DURATION);
+        applyMeta();
+    }
 
+    /** Muat lirik untuk title/artist/album/durMs yang sedang aktif (dari sesi media atau pemutar Musik). */
+    private void applyMeta() {
         String key = LyricsClient.keyOf(title, artist, durMs);
         if (key.equals(lyricsKey)) {
             updatePill();
@@ -496,6 +571,7 @@ public class LyricsOverlay {
     }
 
     private void readState(PlaybackState s) {
+        if (internal) return;
         boolean wasPlaying = playing;
         long predicted = position();
         if (s == null) {
@@ -698,6 +774,9 @@ public class LyricsOverlay {
         } catch (Throwable ignored) { }
         ticking = false;
         started = false;
+        try {
+            git.artdeell.mojo.social.music.MusicPlayer.get(act).removeListener(musicCb);
+        } catch (Throwable ignored) { }
         h.removeCallbacksAndMessages(null);
         wv.stop();
         if (ctrl != null && ctrlCb != null) {

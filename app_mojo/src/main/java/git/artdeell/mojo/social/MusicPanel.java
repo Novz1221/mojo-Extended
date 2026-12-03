@@ -13,6 +13,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 import git.artdeell.mojo.MojoApplication;
@@ -50,6 +51,9 @@ public final class MusicPanel {
     private TextView coverHint, title, artist;
     private ImageView btnPlay, btnRepeat;
     private String shownThumb = "";
+    private SeekBar seek;
+    private TextView timeNow, timeTotal;
+    private boolean seeking;
 
     // lirik (LRCLIB), tanpa akses notifikasi: dibaca langsung dari posisi pemutar
     private LyricsClient lyricsClient;
@@ -223,28 +227,66 @@ public final class MusicPanel {
         al.rightMargin = dp(14);
         card.addView(artist, al);
 
-        // prev / play-pause / next; tombol ulang otomatis di pojok kiri bawah pada baris yang sama
-        FrameLayout controlsRow = new FrameLayout(act);
+        // penggeser waktu: menit:detik — slider — durasi
+        LinearLayout seekRow = new LinearLayout(act);
+        seekRow.setGravity(Gravity.CENTER_VERTICAL);
+        seekRow.setPadding(dp(10), 0, dp(10), 0);
+        timeNow = label("0:00", 11, C_SUB, false);
+        timeTotal = label("0:00", 11, C_SUB, false);
+        seek = new SeekBar(act);
+        seek.setMax(1000);
+        seek.setPadding(dp(8), 0, dp(8), 0);
+        seek.setProgressTintList(android.content.res.ColorStateList.valueOf(C_BLUE));
+        seek.setThumbTintList(android.content.res.ColorStateList.valueOf(C_BLUE));
+        seek.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(C_ROW));
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                if (fromUser) timeNow.setText(fmt((long) (progress / 1000.0 * totalMs())));
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar sb) {
+                seeking = true;
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar sb) {
+                seeking = false;
+                long total = totalMs();
+                if (total > 0) player.seekTo((int) (sb.getProgress() / 1000.0 * total));
+            }
+        });
+        seekRow.addView(timeNow, new LinearLayout.LayoutParams(-2, -2));
+        seekRow.addView(seek, new LinearLayout.LayoutParams(0, dp(24), 1f));
+        seekRow.addView(timeTotal, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
+        sl.topMargin = dp(2);
+        card.addView(seekRow, sl);
+
+        // [ulang]  prev / play-pause / next  — tombol ulang di kiri bawah, tidak menimpa tombol lain
         LinearLayout controls = new LinearLayout(act);
-        controls.setGravity(Gravity.CENTER);
-        ImageView prev = circle(R.drawable.ic_music_prev, 36, C_BTN, 0xFFFFFFFF, v -> player.prev());
-        btnPlay = circle(R.drawable.ic_music_play, 48, C_BTN, 0xFFFFFFFF, v -> onPlayPause());
-        ImageView next = circle(R.drawable.ic_music_next, 36, C_BTN, 0xFFFFFFFF, v -> player.next());
-        controls.addView(prev, new LinearLayout.LayoutParams(dp(36), dp(36)));
-        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(dp(48), dp(48));
-        pl.leftMargin = dp(12);
-        pl.rightMargin = dp(12);
+        controls.setGravity(Gravity.CENTER_VERTICAL);
+        btnRepeat = circle(R.drawable.ic_music_repeat, 28, C_BTN, 0xFFFFFFFF, v -> player.setRepeat(!player.isRepeat()));
+        controls.addView(btnRepeat, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        controls.addView(new View(act), new LinearLayout.LayoutParams(0, 1, 1f));
+        ImageView prev = circle(R.drawable.ic_music_prev, 32, C_BTN, 0xFFFFFFFF, v -> player.prev());
+        btnPlay = circle(R.drawable.ic_music_play, 44, C_BTN, 0xFFFFFFFF, v -> onPlayPause());
+        ImageView next = circle(R.drawable.ic_music_next, 32, C_BTN, 0xFFFFFFFF, v -> player.next());
+        controls.addView(prev, new LinearLayout.LayoutParams(dp(32), dp(32)));
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(dp(44), dp(44));
+        pl.leftMargin = dp(6);
+        pl.rightMargin = dp(6);
         controls.addView(btnPlay, pl);
-        controls.addView(next, new LinearLayout.LayoutParams(dp(36), dp(36)));
-        controlsRow.addView(controls, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
-        btnRepeat = circle(R.drawable.ic_music_repeat, 32, C_BTN, 0xFFFFFFFF, v -> player.setRepeat(!player.isRepeat()));
-        FrameLayout.LayoutParams rl = new FrameLayout.LayoutParams(dp(32), dp(32), Gravity.START | Gravity.BOTTOM);
-        rl.leftMargin = dp(10);
-        controlsRow.addView(btnRepeat, rl);
+        controls.addView(next, new LinearLayout.LayoutParams(dp(32), dp(32)));
+        controls.addView(new View(act), new LinearLayout.LayoutParams(0, 1, 1f));
+        controls.addView(new View(act), new LinearLayout.LayoutParams(dp(28), 1)); // penyeimbang agar tombol tengah benar-benar di tengah
         LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, -2);
-        cl.topMargin = dp(6);
+        cl.leftMargin = dp(10);
+        cl.rightMargin = dp(10);
+        cl.topMargin = dp(2);
         cl.bottomMargin = dp(8);
-        card.addView(controlsRow, cl);
+        card.addView(controls, cl);
         return col;
     }
 
@@ -314,7 +356,33 @@ public final class MusicPanel {
         });
     }
 
+    private static String fmt(long ms) {
+        long s = Math.max(0, ms) / 1000;
+        return (s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60);
+    }
+
+    private long totalMs() {
+        long d = player.durationMs();
+        if (d <= 0) {
+            MusicTrack t = player.current();
+            if (t != null) d = parseDuration(t.duration);
+        }
+        return d;
+    }
+
+    private void updateSeek() {
+        if (seek == null || seeking) return;
+        long total = totalMs();
+        int pos = player.positionMs();
+        boolean ok = total > 0 && pos >= 0 && !player.isLoading();
+        seek.setEnabled(ok);
+        seek.setProgress(ok ? (int) Math.min(1000, pos * 1000L / total) : 0);
+        timeNow.setText(fmt(ok ? pos : 0));
+        timeTotal.setText(fmt(total));
+    }
+
     private void updateLyricLine() {
+        updateSeek();
         List<LyricsClient.Line> ls = lyrics;
         if (ls == null || ls.isEmpty()) {
             if (lyricBox.getVisibility() != View.GONE) lyricBox.setVisibility(View.GONE);

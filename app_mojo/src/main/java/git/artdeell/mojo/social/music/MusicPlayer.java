@@ -89,6 +89,17 @@ public final class MusicPlayer {
         }
     }
 
+    /** Geser posisi putar (ms). */
+    public void seekTo(int ms) {
+        try {
+            if (mp != null && !loading) {
+                mp.seekTo(Math.max(0, ms));
+                lastPos = Math.max(0, ms);
+            }
+        } catch (IllegalStateException ignored) { }
+        changed();
+    }
+
     /** Durasi audio dalam ms, atau 0 kalau belum diketahui. */
     public int durationMs() {
         try {
