@@ -55,7 +55,7 @@ configurations {
 android {
     namespace 'git.artdeell.mojo'
 
-    compileSdk = 36
+    compileSdk = 37 // innertubex-android mewajibkan compileSdk 37; targetSdk tetap 36
 
     lintOptions {
         abortOnError false
