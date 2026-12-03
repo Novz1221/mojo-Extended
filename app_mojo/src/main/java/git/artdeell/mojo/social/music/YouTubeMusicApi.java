@@ -27,14 +27,19 @@ import java.util.regex.Pattern;
 public final class YouTubeMusicApi {
     // ============================== KONFIGURASI (perbarui di sini kalau YouTube berubah) ==============================
     private static final String SEARCH_URL = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false";
-    private static final String PLAYER_URL = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false";
+    // Muzza memanggil /player lewat host music.youtube.com (bukan youtubei.googleapis.com) dengan header klien
+    private static final String PLAYER_URL = "https://music.youtube.com/youtubei/v1/player?prettyPrint=false";
+    private static final String SW_JS_DATA_URL = "https://music.youtube.com/sw.js_data";
+    private static final String ORIGIN_MUSIC = "https://music.youtube.com";
+    /** Nilai header X-YouTube-Client-Name (clientId) tiap klien, seperti di Muzza. */
+    private static final String ID_WEB_REMIX = "67", ID_VR = "28", ID_IOS = "5";
     /** Filter "Lagu" (sama dengan YouTube.SearchFilter.FILTER_SONG di Muzza). */
     private static final String FILTER_SONG = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
     private static final String WEB_REMIX_VERSION = "1.20250310.01.00";
     private static final String WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
 
     /** Versi klien Android VR yang dicoba berurutan (YouTube kadang menolak versi lama). */
-    private static final String[] VR_VERSIONS = {"1.65.10", "1.61.48"};
+    private static final String[] VR_VERSIONS = {"1.65.10", "1.61.48", "1.60.19"};
     private static final String VR_UA_FMT = "com.google.android.apps.youtube.vr.oculus/%s"
             + " (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
     private static final String IOS_VERSION = "20.10.4";
@@ -44,6 +49,11 @@ public final class YouTubeMusicApi {
 
     private static final Pattern DURATION = Pattern.compile("^\\d{1,2}(:\\d{2}){1,2}$");
     private static final int TIMEOUT_MS = 12000;
+    /** Ukuran potongan unduhan, sama dengan CHUNK_LENGTH di MusicService Muzza (512 KB). */
+    private static final long CHUNK_BYTES = 512L * 1024;
+    private static final Pattern VISITOR_PREFIX = Pattern.compile("^Cg[ts]");
+    private static final String CPN_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    private static final java.security.SecureRandom RNG = new java.security.SecureRandom();
 
     /** URL audio yang siap diputar beserta User-Agent yang wajib dikirim ke server. */
     public static final class Stream {
@@ -82,9 +92,41 @@ public final class YouTubeMusicApi {
 
     private static void ensureVisitorData() {
         if (visitorData != null) return;
+        // Cara Muzza (YouTube.visitorData): ambil dari music.youtube.com/sw.js_data
         try {
-            search("a"); // respons pencarian memuat visitorData
+            String raw = get(SW_JS_DATA_URL);
+            String json = raw.substring(raw.startsWith(")]}'") ? 4 : 0).trim();
+            String found = findVisitor(new JSONArray(json));
+            if (found != null) {
+                visitorData = found;
+                return;
+            }
+        } catch (IOException | JSONException | RuntimeException ignored) { }
+        try {
+            search("a"); // cadangan: respons pencarian memuat visitorData
         } catch (IOException ignored) { }
+    }
+
+    /** Cari string yang berawalan Cgt / Cgs di dalam sw.js_data (struktur bersarang). */
+    private static String findVisitor(Object node) {
+        if (node instanceof JSONArray) {
+            JSONArray a = (JSONArray) node;
+            for (int i = 0; i < a.length(); i++) {
+                String r = findVisitor(a.opt(i));
+                if (r != null) return r;
+            }
+        } else if (node instanceof String) {
+            String str = (String) node;
+            if (VISITOR_PREFIX.matcher(str).find() && str.length() > 10) return str;
+        }
+        return null;
+    }
+
+    /** ID acak untuk parameter cpn di URL audio; innertubex di Muzza juga menambahkannya. */
+    private static String newCpn() {
+        StringBuilder sb = new StringBuilder(16);
+        for (int i = 0; i < 16; i++) sb.append(CPN_ALPHABET.charAt(RNG.nextInt(CPN_ALPHABET.length())));
+        return sb.toString();
     }
 
     // ------------------------------------------------------------------ pencarian
@@ -100,7 +142,7 @@ public final class YouTubeMusicApi {
                     .put("context", new JSONObject().put("client", client))
                     .put("query", query)
                     .put("params", FILTER_SONG);
-            String json = post(SEARCH_URL, body.toString(), WEB_UA, "https://music.youtube.com");
+            String json = post(SEARCH_URL, body.toString(), WEB_UA, ORIGIN_MUSIC, ID_WEB_REMIX, WEB_REMIX_VERSION);
             List<JSONObject> items = new ArrayList<>();
             collect(new JSONObject(json), "musicResponsiveListItemRenderer", items);
             List<MusicTrack> out = new ArrayList<>();
@@ -321,18 +363,22 @@ public final class YouTubeMusicApi {
             ensureVisitorData();
             JSONObject client = new JSONObject().put("hl", "en").put("gl", "US");
             if (visitorData != null) client.put("visitorData", visitorData);
-            String ua;
+            String ua, clientId, clientVersion;
             if (vr) {
                 String ver = VR_VERSIONS[variant];
                 client.put("clientName", "ANDROID_VR").put("clientVersion", ver)
                         .put("deviceMake", "Oculus").put("deviceModel", "Quest 3")
                         .put("osName", "Android").put("osVersion", "12L").put("androidSdkVersion", 32);
                 ua = String.format(VR_UA_FMT, ver);
+                clientId = ID_VR;
+                clientVersion = ver;
             } else {
                 client.put("clientName", "IOS").put("clientVersion", IOS_VERSION)
                         .put("deviceMake", "Apple").put("deviceModel", "iPhone16,2")
                         .put("osName", "iPhone").put("osVersion", "18.3.2.22D82");
                 ua = IOS_UA;
+                clientId = ID_IOS;
+                clientVersion = IOS_VERSION;
             }
             JSONObject body = new JSONObject()
                     .put("context", new JSONObject().put("client", client))
@@ -342,7 +388,7 @@ public final class YouTubeMusicApi {
             if (sessionPot != null) {
                 body.put("serviceIntegrityDimensions", new JSONObject().put("poToken", sessionPot));
             }
-            JSONObject res = new JSONObject(post(PLAYER_URL, body.toString(), ua, null));
+            JSONObject res = new JSONObject(post(PLAYER_URL, body.toString(), ua, null, clientId, clientVersion));
             JSONObject status = res.optJSONObject("playabilityStatus");
             if (status != null && !"OK".equals(status.optString("status"))) {
                 String reason = status.optString("reason", status.optString("status"));
@@ -368,54 +414,41 @@ public final class YouTubeMusicApi {
                     bestLength = f.optLong("contentLength", 0);
                 }
             }
-            return best == null ? null : new Stream(best, ua, bestLength);
+            if (best == null) return null;
+            best += (best.contains("?") ? "&" : "?") + "cpn=" + newCpn();
+            return new Stream(best, ua, bestLength);
         } catch (JSONException e) {
             throw new IOException("Respons pemutaran tidak dikenali", e);
         }
     }
 
     /**
-     * Unduh audio ke [target]. YouTube kadang menolak potongan kedua dengan HTTP 416 / badan kosong,
-     * jadi tiap potongan dicoba dengan tiga cara (rentang di URL + header, hanya header, hanya URL)
-     * dan unduhan yang terputus dilanjutkan dari byte terakhir.
+     * Unduh audio ke [target]. Mengikuti Muzza: potongan 512 KB dengan header Range yang dibatasi
+     * (seperti ExoPlayer di MusicService), tanpa gzip. Kalau server menolak, tiap potongan dicoba
+     * dengan tiga cara (hanya header, rentang di URL + header, hanya URL). Satu permintaan penuh
+     * dengan range=0-<ukuran> hanya dipakai sebagai upaya terakhir.
      */
     public static void download(Stream s, java.io.File target) throws IOException {
         java.io.File dir = target.getParentFile();
         if (dir != null) dir.mkdirs();
         java.io.File part = new java.io.File(target.getPath() + ".part");
-        final long chunk = 1024L * 1024; // 10 MB ditolak (HTTP 403) di perangkat uji; 1 MB terbukti diterima
+        final long chunk = CHUNK_BYTES;
         long pos = 0;
         long total = s.length;
         final String who = s.userAgent.contains("vr") ? "VR" : "iOS";
         String lastProblem = "";
-        // Cara Muzza: satu permintaan untuk seluruh file lewat parameter range=0-<ukuran> di URL
-        // (tanpa header Range). Kalau cara ini berhasil, potongan 1 MB tidak dipakai sama sekali.
-        try {
-            long got = downloadRangeParam(s, part);
-            if (got > 0 && (total <= 0 || got >= total)) {
-                if (!part.renameTo(target)) throw new IOException("Gagal menyimpan audio");
-                return;
-            }
-            lastProblem = "satu permintaan hanya dapat " + got / 1024 + " KB";
-        } catch (IOException e) {
-            if (e.getMessage() != null && e.getMessage().startsWith("Gagal menyimpan")) throw e;
-            lastProblem = "satu permintaan: " + e.getMessage();
-        }
         try (OutputStream out = new java.io.FileOutputStream(part)) {
             byte[] buf = new byte[16384];
             int fails = 0; // percobaan beruntun tanpa kemajuan
             while (total <= 0 || pos < total) {
                 long end = pos + chunk - 1;
                 if (total > 0 && end >= total) end = total - 1;
-                int mode = fails % 3; // 0 = URL+header, 1 = header saja, 2 = URL saja
+                int mode = fails % 3; // 0 = header saja (cara Muzza), 1 = URL + header, 2 = URL saja
                 String url = s.url;
-                if (mode != 1) url += (url.contains("?") ? "&" : "?") + "range=" + pos + "-" + end;
-                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                if (mode != 0) url += (url.contains("?") ? "&" : "?") + "range=" + pos + "-" + end;
+                HttpURLConnection c = open(url, s.userAgent);
                 long got = 0;
                 try {
-                    c.setConnectTimeout(TIMEOUT_MS);
-                    c.setReadTimeout(TIMEOUT_MS);
-                    c.setRequestProperty("User-Agent", s.userAgent);
                     if (mode != 2) c.setRequestProperty("Range", "bytes=" + pos + "-" + end);
                     int code = c.getResponseCode();
                     if (code == 416 && pos == 0) {
@@ -426,7 +459,7 @@ public final class YouTubeMusicApi {
                     if (code == 416 && total <= 0) break; // tanpa ukuran: 416 = sudah sampai akhir
                     if (code / 100 != 2) {
                         lastProblem = who + ": HTTP " + code + " di " + pos / 1024 + " KB (mode " + mode + ")";
-                    } else if (mode == 1 && code == 200 && pos > 0) {
+                    } else if (mode == 0 && code == 200 && pos > 0) {
                         lastProblem = "server mengabaikan rentang di " + pos / 1024 + " KB"; // jangan tempel dari awal lagi
                     } else {
                         try (InputStream in = c.getInputStream()) {
@@ -457,28 +490,46 @@ public final class YouTubeMusicApi {
             part.delete();
             throw e;
         }
-        if (pos == 0) {
+        boolean complete = pos > 0 && (s.length <= 0 || pos >= s.length);
+        if (!complete) {
+            // upaya terakhir: satu permintaan penuh lewat parameter range=0-<ukuran>
+            String wholeProblem;
+            try {
+                long got = downloadRangeParam(s, part);
+                if (got > 0 && (total <= 0 || got >= total)) {
+                    if (!part.renameTo(target)) throw new IOException("Gagal menyimpan audio");
+                    return;
+                }
+                wholeProblem = "satu permintaan hanya dapat " + got / 1024 + " KB";
+            } catch (IOException e) {
+                if (e.getMessage() != null && e.getMessage().startsWith("Gagal menyimpan")) throw e;
+                wholeProblem = "satu permintaan: " + e.getMessage();
+            }
             part.delete();
-            throw new IOException("Audio kosong" + (lastProblem.isEmpty() ? "" : " (" + lastProblem + ")"));
-        }
-        if (s.length > 0 && pos < s.length) {
-            part.delete();
-            throw new IOException("Unduhan terpotong (" + pos / 1024 + " dari " + s.length / 1024 + " KB"
-                    + (lastProblem.isEmpty() ? "" : ", " + lastProblem) + ")");
+            if (pos == 0) throw new IOException("kosong; " + lastProblem + "; " + wholeProblem);
+            throw new IOException("terpotong " + pos / 1024 + "/" + s.length / 1024 + " KB; "
+                    + lastProblem + "; " + wholeProblem);
         }
         if (!part.renameTo(target)) throw new IOException("Gagal menyimpan audio");
+    }
+
+    /** Buka koneksi unduh audio: User-Agent klien dan tanpa gzip (ExoPlayer di Muzza juga memakai identity). */
+    private static HttpURLConnection open(String url, String userAgent) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(TIMEOUT_MS);
+        c.setReadTimeout(TIMEOUT_MS);
+        c.setRequestProperty("User-Agent", userAgent);
+        c.setRequestProperty("Accept-Encoding", "identity");
+        return c;
     }
 
     /** Unduh seluruh file dengan satu permintaan: URL + &range=0-<ukuran>, tanpa header Range. */
     private static long downloadRangeParam(Stream s, java.io.File part) throws IOException {
         long end = s.length > 0 ? s.length : 10_000_000L;
         String url = s.url + (s.url.contains("?") ? "&" : "?") + "range=0-" + end;
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        HttpURLConnection c = open(url, s.userAgent);
         long got = 0;
         try {
-            c.setConnectTimeout(TIMEOUT_MS);
-            c.setReadTimeout(TIMEOUT_MS);
-            c.setRequestProperty("User-Agent", s.userAgent);
             int code = c.getResponseCode();
             if (code / 100 != 2) throw new IOException("HTTP " + code);
             try (InputStream in = c.getInputStream();
@@ -499,11 +550,8 @@ public final class YouTubeMusicApi {
     }
 
     private static long downloadWhole(Stream s, OutputStream out, byte[] buf) throws IOException {
-        HttpURLConnection c = (HttpURLConnection) new URL(s.url).openConnection();
+        HttpURLConnection c = open(s.url, s.userAgent);
         try {
-            c.setConnectTimeout(TIMEOUT_MS);
-            c.setReadTimeout(TIMEOUT_MS);
-            c.setRequestProperty("User-Agent", s.userAgent);
             int code = c.getResponseCode();
             if (code / 100 != 2) throw new IOException("Server audio menjawab HTTP " + code + " (tanpa rentang)");
             long got = 0;
@@ -522,7 +570,33 @@ public final class YouTubeMusicApi {
 
     // ------------------------------------------------------------------ HTTP
 
-    private static String post(String address, String body, String userAgent, String origin) throws IOException {
+    /** GET biasa (dipakai untuk sw.js_data). */
+    private static String get(String address) throws IOException {
+        HttpURLConnection conn = (HttpURLConnection) new URL(address).openConnection();
+        try {
+            conn.setConnectTimeout(TIMEOUT_MS);
+            conn.setReadTimeout(TIMEOUT_MS);
+            conn.setRequestProperty("User-Agent", WEB_UA);
+            int code = conn.getResponseCode();
+            if (code / 100 != 2) throw new IOException("Server menjawab HTTP " + code);
+            try (InputStream in = conn.getInputStream()) {
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+            }
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    /**
+     * POST ke InnerTube dengan header yang sama seperti InnerTube.ytClient() di Muzza:
+     * X-YouTube-Client-Name/Version, X-Origin dan Referer music.youtube.com.
+     */
+    private static String post(String address, String body, String userAgent, String origin,
+                               String clientId, String clientVersion) throws IOException {
         HttpURLConnection conn = (HttpURLConnection) new URL(address).openConnection();
         try {
             conn.setRequestMethod("POST");
@@ -531,12 +605,14 @@ public final class YouTubeMusicApi {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setRequestProperty("User-Agent", userAgent);
+            conn.setRequestProperty("X-Goog-Api-Format-Version", "1");
+            conn.setRequestProperty("X-YouTube-Client-Name", clientId);
+            conn.setRequestProperty("X-YouTube-Client-Version", clientVersion);
+            conn.setRequestProperty("X-Origin", ORIGIN_MUSIC);
+            conn.setRequestProperty("Referer", ORIGIN_MUSIC + "/");
             String vd = visitorData;
             if (vd != null) conn.setRequestProperty("X-Goog-Visitor-Id", vd);
-            if (origin != null) {
-                conn.setRequestProperty("Origin", origin);
-                conn.setRequestProperty("Referer", origin + "/");
-            }
+            if (origin != null) conn.setRequestProperty("Origin", origin);
             try (OutputStream out = conn.getOutputStream()) {
                 out.write(body.getBytes(StandardCharsets.UTF_8));
             }
