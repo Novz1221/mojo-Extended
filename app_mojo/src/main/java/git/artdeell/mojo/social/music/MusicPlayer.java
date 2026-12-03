@@ -42,6 +42,8 @@ public final class MusicPlayer {
     private int index = -1;
     private int generation;
     private boolean repeat, loading, playing, retried;
+    // MediaPlayer baru boleh ditanya posisi/durasi/seek setelah prepared; kalau tidak, ia mengirim onError(-38, 0)
+    private volatile boolean prepared;
     private int lastPos;
     private String error, stage = "";
 
@@ -80,7 +82,7 @@ public final class MusicPlayer {
     /** Posisi putar saat ini dalam ms, atau -1 kalau belum ada audio. */
     public int positionMs() {
         try {
-            if (mp == null) return -1;
+            if (mp == null || !prepared) return -1;
             int p = mp.getCurrentPosition();
             lastPos = p;
             return p;
@@ -92,7 +94,7 @@ public final class MusicPlayer {
     /** Geser posisi putar (ms). */
     public void seekTo(int ms) {
         try {
-            if (mp != null && !loading) {
+            if (mp != null && prepared && !loading) {
                 mp.seekTo(Math.max(0, ms));
                 lastPos = Math.max(0, ms);
             }
@@ -103,7 +105,7 @@ public final class MusicPlayer {
     /** Durasi audio dalam ms, atau 0 kalau belum diketahui. */
     public int durationMs() {
         try {
-            return mp != null ? Math.max(0, mp.getDuration()) : 0;
+            return mp != null && prepared ? Math.max(0, mp.getDuration()) : 0;
         } catch (IllegalStateException e) {
             return 0;
         }
@@ -141,6 +143,8 @@ public final class MusicPlayer {
         try {
             if (mp == null) {
                 playIndex(index);
+            } else if (!prepared) {
+                return;
             } else if (playing) {
                 mp.pause();
                 playing = false;
@@ -220,6 +224,7 @@ public final class MusicPlayer {
         try {
             stage = "Menyiapkan audio…";
             changed();
+            prepared = false;
             MediaPlayer m = new MediaPlayer();
             mp = m;
             m.setAudioAttributes(new AudioAttributes.Builder()
@@ -233,6 +238,7 @@ public final class MusicPlayer {
                     p.release();
                     return;
                 }
+                prepared = true;
                 loading = false;
                 if (seekMs > 0) {
                     try {
@@ -263,6 +269,8 @@ public final class MusicPlayer {
             });
             m.setOnErrorListener((p, what, extra) -> {
                 if (my != generation) return true;
+                // -38 = INVALID_OPERATION: hanya salah urutan panggilan (mis. tanya posisi saat belum siap), bukan file rusak
+                if (what == -38) return true;
                 // error di tengah lagu: coba lanjutkan sekali dari posisi terakhir sebelum menyerah
                 int resumeAt = positionMs();
                 if (resumeAt < 0) resumeAt = lastPos;
@@ -306,6 +314,7 @@ public final class MusicPlayer {
     private void releasePlayer() {
         MediaPlayer m = mp;
         mp = null;
+        prepared = false;
         if (m == null) return;
         try {
             m.setOnPreparedListener(null);
