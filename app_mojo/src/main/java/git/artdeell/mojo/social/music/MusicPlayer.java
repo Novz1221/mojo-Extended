@@ -46,9 +46,25 @@ public final class MusicPlayer {
     private volatile boolean prepared;
     private int lastPos;
     private String error, stage = "";
+    // volume musik 0..1 (terpisah dari volume game), disimpan di perangkat
+    private float volume;
 
     private MusicPlayer(Context app) {
         this.app = app;
+        this.volume = Math.max(0f, Math.min(1f,
+                app.getSharedPreferences("music_player", Context.MODE_PRIVATE).getFloat("volume", 1f)));
+    }
+
+    public float getVolume() {
+        return volume;
+    }
+
+    public void setVolume(float v) {
+        volume = Math.max(0f, Math.min(1f, v));
+        app.getSharedPreferences("music_player", Context.MODE_PRIVATE).edit().putFloat("volume", volume).apply();
+        try {
+            if (mp != null) mp.setVolume(volume, volume);
+        } catch (IllegalStateException ignored) { }
     }
 
     public void addListener(Listener l) {
@@ -245,6 +261,7 @@ public final class MusicPlayer {
                         p.seekTo(seekMs);
                     } catch (IllegalStateException ignored) { }
                 }
+                p.setVolume(volume, volume);
                 p.start();
                 playing = true;
                 changed();

@@ -21,6 +21,7 @@ import git.artdeell.mojo.R;
 import git.artdeell.mojo.contentbrowser.ImageLoader;
 import git.artdeell.mojo.social.music.MusicHistory;
 import git.artdeell.mojo.social.music.MusicPlayer;
+import git.artdeell.mojo.social.music.MusicPlaylist;
 import git.artdeell.mojo.social.music.MusicTrack;
 import git.artdeell.mojo.social.music.YouTubeMusicApi;
 import git.artdeell.mojo.utils.M3Dialog;
@@ -41,10 +42,12 @@ public final class MusicPanel {
     private final float density;
     private final MusicPlayer player;
     private final MusicHistory history;
+    private final MusicPlaylist playlist;
 
     private final FrameLayout root;
     private final LinearLayout playerView;
     private final LinearLayout searchView;
+    private final LinearLayout playlistView;
 
     // pemutar
     private ImageView cover;
@@ -70,6 +73,13 @@ public final class MusicPanel {
             tickHandler.postDelayed(this, 250);
         }
     };
+
+    // volume + playlist
+    private LinearLayout volumeRow;
+    private SeekBar volSeek;
+    private TextView volText;
+    private LinearLayout plBody;
+    private ScrollView plScroll;
 
     // pencarian
     private TextView bar;
@@ -103,13 +113,17 @@ public final class MusicPanel {
         this.density = act.getResources().getDisplayMetrics().density;
         this.player = MusicPlayer.get(act);
         this.history = new MusicHistory(act);
+        this.playlist = new MusicPlaylist(act);
 
         root = new FrameLayout(act);
         playerView = buildPlayer();
         searchView = buildSearch();
         searchView.setVisibility(View.GONE);
+        playlistView = buildPlaylist();
+        playlistView.setVisibility(View.GONE);
         root.addView(playerView, new FrameLayout.LayoutParams(-1, -1));
         root.addView(searchView, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(playlistView, new FrameLayout.LayoutParams(-1, -1));
 
         root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override
@@ -156,9 +170,20 @@ public final class MusicPanel {
         ttl.setPadding(dp(10), 0, 0, 0);
         head.addView(ttl);
         head.addView(new View(act), new LinearLayout.LayoutParams(0, 1, 1f));
+        // urutan di kanan: playlist, volume, cari
+        ImageView list = circle(R.drawable.ic_music_playlist, 36, C_BTN, 0xFFFFFFFF, v -> showPlaylist());
+        head.addView(list, btnLp(36, 0));
+        ImageView vol = circle(R.drawable.ic_music_volume, 36, C_BTN, 0xFFFFFFFF, v -> toggleVolume());
+        head.addView(vol, btnLp(36, 6));
         ImageView search = circle(R.drawable.ic_m3_search, 36, C_BTN, 0xFFFFFFFF, v -> showSearch());
-        head.addView(search, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        head.addView(search, btnLp(36, 6));
         col.addView(head, new LinearLayout.LayoutParams(-1, -2));
+
+        // pengatur volume musik: muncul di bawah judul saat tombol suara diketuk
+        volumeRow = buildVolumeRow();
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-1, -2);
+        vlp.topMargin = dp(8);
+        col.addView(volumeRow, vlp);
 
         // kartu
         LinearLayout card = new LinearLayout(act);
@@ -333,6 +358,134 @@ public final class MusicPanel {
         btnRepeat.setBackground(circleBg(rep ? C_BLUE : C_BTN));
         btnRepeat.setColorFilter(rep ? C_BLUE_TEXT : 0xFFFFFFFF);
         if (searchView.getVisibility() == View.VISIBLE) renderSearch();
+        if (playlistView.getVisibility() == View.VISIBLE) renderPlaylist();
+    }
+
+    // ------------------------------------------------------------------ volume
+
+    private LinearLayout.LayoutParams btnLp(int sizeDp, int leftMarginDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp));
+        lp.leftMargin = dp(leftMarginDp);
+        return lp;
+    }
+
+    private LinearLayout buildVolumeRow() {
+        LinearLayout row = new LinearLayout(act);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(4), dp(12), dp(4));
+        row.setBackground(bg(C_CARD, 12));
+        row.setVisibility(View.GONE);
+        ImageView ic = new ImageView(act);
+        ic.setImageResource(R.drawable.ic_music_volume);
+        ic.setColorFilter(C_SUB);
+        row.addView(ic, new LinearLayout.LayoutParams(dp(20), dp(20)));
+        volSeek = new SeekBar(act);
+        volSeek.setMax(100);
+        volSeek.setPadding(dp(10), 0, dp(10), 0);
+        volSeek.setProgressTintList(android.content.res.ColorStateList.valueOf(C_BLUE));
+        GradientDrawable thumb = new GradientDrawable();
+        thumb.setShape(GradientDrawable.OVAL);
+        thumb.setColor(C_BLUE);
+        thumb.setSize(dp(14), dp(14));
+        volSeek.setThumb(thumb);
+        volSeek.setSplitTrack(false);
+        volSeek.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(C_ROW));
+        volText = label("100%", 11, C_SUB, false);
+        volSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                volText.setText(progress + "%");
+                if (fromUser) player.setVolume(progress / 100f);
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar sb) { }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar sb) { }
+        });
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, dp(28), 1f);
+        sp.leftMargin = dp(6);
+        row.addView(volSeek, sp);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(dp(36), -2);
+        row.addView(volText, tp);
+        return row;
+    }
+
+    private void toggleVolume() {
+        boolean show = volumeRow.getVisibility() != View.VISIBLE;
+        if (show) {
+            int pct = Math.round(player.getVolume() * 100);
+            volSeek.setProgress(pct);
+            volText.setText(pct + "%");
+        }
+        volumeRow.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    // ------------------------------------------------------------------ playlist
+
+    private LinearLayout buildPlaylist() {
+        LinearLayout col = new LinearLayout(act);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout head = new LinearLayout(act);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView back = circle(R.drawable.ic_m3_back, 40, C_BTN, 0xFFFFFFFF, v -> hidePlaylist());
+        head.addView(back, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        TextView ttl = label("PLAYLIST", 18, C_TITLE, true);
+        ttl.setPadding(dp(12), 0, 0, 0);
+        head.addView(ttl);
+        head.addView(new View(act), new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView addNow = chip("+ LAGU INI", 11);
+        addNow.setOnClickListener(v -> {
+            MusicTrack t = player.current();
+            if (t == null) {
+                android.widget.Toast.makeText(act, "Belum ada lagu yang diputar", android.widget.Toast.LENGTH_SHORT).show();
+            } else if (playlist.add(t)) {
+                android.widget.Toast.makeText(act, "Ditambahkan ke playlist", android.widget.Toast.LENGTH_SHORT).show();
+            } else {
+                android.widget.Toast.makeText(act, "Sudah ada di playlist", android.widget.Toast.LENGTH_SHORT).show();
+            }
+            renderPlaylist();
+        });
+        head.addView(addNow);
+        col.addView(head, new LinearLayout.LayoutParams(-1, -2));
+
+        plScroll = new ScrollView(act);
+        plScroll.setVerticalScrollBarEnabled(false);
+        plBody = new LinearLayout(act);
+        plBody.setOrientation(LinearLayout.VERTICAL);
+        plScroll.addView(plBody, new FrameLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams ll = new LinearLayout.LayoutParams(-1, 0, 1f);
+        ll.topMargin = dp(10);
+        col.addView(plScroll, ll);
+        return col;
+    }
+
+    private void showPlaylist() {
+        playerView.setVisibility(View.GONE);
+        searchView.setVisibility(View.GONE);
+        playlistView.setVisibility(View.VISIBLE);
+        if (onExpand != null) onExpand.expand(true);
+        renderPlaylist();
+    }
+
+    private void hidePlaylist() {
+        playlistView.setVisibility(View.GONE);
+        playerView.setVisibility(View.VISIBLE);
+        if (onExpand != null) onExpand.expand(false);
+    }
+
+    private void renderPlaylist() {
+        plBody.removeAllViews();
+        List<MusicTrack> items = playlist.list();
+        if (items.isEmpty()) {
+            plBody.addView(note("Playlist masih kosong. Tambahkan lagu lewat tombol + di hasil pencarian, "
+                    + "atau ketuk \"+ LAGU INI\" untuk lagu yang sedang diputar.", C_SUB));
+            return;
+        }
+        MusicTrack now = player.current();
+        for (int i = 0; i < items.size(); i++) plBody.addView(songRow(items, i, now, true));
     }
 
     // ------------------------------------------------------------------ lirik
@@ -516,7 +669,7 @@ public final class MusicPanel {
         }
         if (results != null && !results.isEmpty()) {
             MusicTrack now = player.current();
-            for (int i = 0; i < results.size(); i++) listBody.addView(songRow(results, i, now));
+            for (int i = 0; i < results.size(); i++) listBody.addView(songRow(results, i, now, false));
             listScroll.scrollTo(0, 0);
             return;
         }
@@ -576,7 +729,7 @@ public final class MusicPanel {
     }
 
     /** Satu baris lagu: ikon not musik (diganti sampul kalau ada), judul, artis dan durasi. */
-    private View songRow(List<MusicTrack> list, int i, MusicTrack now) {
+    private View songRow(List<MusicTrack> list, int i, MusicTrack now, boolean inPlaylist) {
         MusicTrack t = list.get(i);
         LinearLayout row = new LinearLayout(act);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -586,7 +739,7 @@ public final class MusicPanel {
         row.setClickable(true);
         row.setOnClickListener(v -> {
             player.playQueue(list, i);
-            hideSearch();
+            if (inPlaylist) hidePlaylist(); else hideSearch();
         });
 
         FrameLayout icon = new FrameLayout(act);
@@ -617,6 +770,24 @@ public final class MusicPanel {
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, -2, 1f);
         tp.leftMargin = dp(10);
         row.addView(text, tp);
+
+        // tombol di kanan: di hasil pencarian = tambah ke playlist, di playlist = hapus dari playlist
+        ImageView action = new ImageView(act);
+        boolean added = !inPlaylist && playlist.contains(t.id);
+        action.setImageResource(inPlaylist ? R.drawable.ic_m3_close : (added ? R.drawable.ic_m3_check : R.drawable.ic_m3_plus));
+        action.setColorFilter(added ? C_BLUE : C_SUB);
+        action.setPadding(dp(6), dp(6), dp(6), dp(6));
+        action.setClickable(true);
+        action.setOnClickListener(v -> {
+            if (inPlaylist) {
+                playlist.remove(t.id);
+                renderPlaylist();
+            } else {
+                if (playlist.contains(t.id)) playlist.remove(t.id); else playlist.add(t);
+                renderSearch();
+            }
+        });
+        row.addView(action, new LinearLayout.LayoutParams(dp(36), dp(36)));
 
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
         rp.topMargin = dp(6);

@@ -208,11 +208,6 @@ public class NewJREUtil {
         int forcedVersion = (legacy || majorVersion <= 8) ? 8 : (majorVersion <= 17 ? 17 : 0);
         int gameRequiredVersion = forcedVersion != 0 ? forcedVersion : majorVersion;
 
-        // Game butuh Java 8 tapi belum ada runtime 8 sama sekali: unduh dari GitHub release
-        if (forcedVersion == 8 && MultiRTUtils.getExactJreName(8) == null) {
-            installJre8FromRelease();
-        }
-
         Instance instance = Instances.loadSelectedInstance();
         String profileRuntime = Tools.getSelectedRuntime(instance);
         Runtime runtime = MultiRTUtils.read(profileRuntime);
@@ -220,9 +215,18 @@ public class NewJREUtil {
         // when it matches the game exactly, otherwise a newer default would block downloading the runtime the game needs
         boolean explicitChoice = instance != null && instance.selectedRuntime != null
                 && MultiRTUtils.forceReread(instance.selectedRuntime).versionString != null;
-        boolean runtimeOk = forcedVersion != 0
+        // Pilihan runtime yang dibuat pengguna sendiri untuk instance ini dihormati selama versinya cukup untuk game
+        // (mis. Java 17 untuk 1.16.5). Pemaksaan Java 8 / 17 hanya berlaku kalau pengguna belum memilih runtime sendiri.
+        boolean userChoiceOk = explicitChoice && runtime.javaVersion >= majorVersion;
+
+        // Game butuh Java 8 tapi belum ada runtime 8 sama sekali: unduh dari GitHub release
+        if (forcedVersion == 8 && !userChoiceOk && MultiRTUtils.getExactJreName(8) == null) {
+            installJre8FromRelease();
+        }
+
+        boolean runtimeOk = userChoiceOk || (forcedVersion != 0
                 ? runtime.javaVersion == forcedVersion
-                : (runtime.javaVersion >= gameRequiredVersion && (explicitChoice || runtime.javaVersion == gameRequiredVersion));
+                : (runtime.javaVersion >= gameRequiredVersion && (explicitChoice || runtime.javaVersion == gameRequiredVersion)));
         if (runtimeOk) {
             // Check whether the selection is an internal runtime
             InternalRuntime internalRuntime = getInternalRuntime(runtime);
