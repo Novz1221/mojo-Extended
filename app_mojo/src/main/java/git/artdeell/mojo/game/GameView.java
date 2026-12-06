@@ -416,4 +416,9 @@ public class GameView extends FrameLayout implements PlatformGrabListener, Surfa
     public SurfaceProvider getSurfaceProvider() {
         return mSurfaceProvider;
     }
+
+    /** View pemegang surface game (SurfaceView atau TextureView), dipakai untuk memotret layar. */
+    public View getRenderView() {
+        return mSurface;
+    }
 }

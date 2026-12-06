@@ -31,6 +31,8 @@ public class ControlData {
     public static final int SPECIALBTN_SCROLLDOWN = -8;
     public static final int SPECIALBTN_MENU = -9;
     public static final int SPECIALBTN_KEYBOARDPAN = -10;
+    /** Aksi mapping: pilih item di hotbar dengan mengenali gambarnya (lihat ItemMacro). */
+    public static final int SPECIALBTN_ITEM = -11;
 
     private static ControlData[] SPECIAL_BUTTONS;
     private static List<String> SPECIAL_BUTTON_NAME_ARRAY;
@@ -56,6 +58,7 @@ public class ControlData {
     public String name;
     public int[] keycodes;      //Should store up to 4 keys
     public String command;      // Optional chat command typed in with one tap
+    public String itemMacro;    // Id dasar untuk contoh ikon macro pilih item; tiap slot mapping memakai <id>_<nomor slot>
     public float opacity;       //Alpha value from 0 to 1;
     public int bgColor;
     public int strokeColor;
@@ -154,6 +157,7 @@ public class ControlData {
                 controlData.bitmapTag
         );
         this.command = controlData.command;
+        this.itemMacro = controlData.itemMacro;
     }
 
     public static ControlData[] getSpecialButtons() {
@@ -169,7 +173,8 @@ public class ControlData {
                     new ControlData("SCROLLUP", new int[]{SPECIALBTN_SCROLLUP}, "${margin}", "${margin}"),
                     new ControlData("SCROLLDOWN", new int[]{SPECIALBTN_SCROLLDOWN}, "${margin}", "${margin}"),
                     new ControlData("MENU", new int[]{SPECIALBTN_MENU}, "${margin}", "${margin}"),
-                    new ControlData("KeyboardPan", new int[]{SPECIALBTN_KEYBOARDPAN}, "${margin}", "${margin}")
+                    new ControlData("KeyboardPan", new int[]{SPECIALBTN_KEYBOARDPAN}, "${margin}", "${margin}"),
+                    new ControlData("ITEM", new int[]{SPECIALBTN_ITEM}, "${margin}", "${margin}")
             };
         }
 

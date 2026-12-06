@@ -213,15 +213,36 @@ public class ControlButton extends TextView implements ControlInterface {
             return;
         }
         setActivated(isDown);
-        for(int keycode : mProperties.keycodes){
-            if(keycode >= KeyEvent.KEYCODE_UNKNOWN){
-                CallbackBridge.setModifiers(keycode, isDown);
-                int modifiers = CallbackBridge.getCurrentMods();
-                PLATFORM.sendKeyEvent(keycode, isDown ? 1 : 0, modifiers);
+        int[] codes = mProperties.keycodes;
+        boolean hasItem = mProperties.containsKeycode(ControlData.SPECIALBTN_ITEM);
+        for(int i = 0; i < codes.length; i++){
+            final int keycode = codes[i];
+            if(keycode == ControlData.SPECIALBTN_ITEM){
+                // pilih item di hotbar; tiap slot mapping punya contoh ikon sendiri
+                if(isDown) {
+                    if(mProperties.itemMacro == null || mProperties.itemMacro.isEmpty())
+                        mProperties.itemMacro = java.util.UUID.randomUUID().toString().substring(0, 8);
+                    git.artdeell.mojo.input.ItemMacro.trigger(getControlLayoutParent().getGameSurface(), mProperties.itemMacro + "_" + i);
+                }
+            }else if(hasItem){
+                // beri waktu agar item terpilih dulu sebelum tombol lain di mapping ditekan/dilepas
+                postDelayed(() -> sendOneKey(keycode, isDown), ITEM_MACRO_KEY_DELAY_MS);
             }else{
-                Log.i("punjabilauncher", "sendSpecialKey("+keycode+","+isDown+")");
-                sendSpecialKey(keycode, isDown);
+                sendOneKey(keycode, isDown);
             }
+        }
+    }
+
+    private static final long ITEM_MACRO_KEY_DELAY_MS = 180;
+
+    private void sendOneKey(int keycode, boolean isDown){
+        if(keycode >= KeyEvent.KEYCODE_UNKNOWN){
+            CallbackBridge.setModifiers(keycode, isDown);
+            int modifiers = CallbackBridge.getCurrentMods();
+            PLATFORM.sendKeyEvent(keycode, isDown ? 1 : 0, modifiers);
+        }else{
+            Log.i("punjabilauncher", "sendSpecialKey("+keycode+","+isDown+")");
+            sendSpecialKey(keycode, isDown);
         }
     }
 

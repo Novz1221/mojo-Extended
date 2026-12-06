@@ -486,10 +486,21 @@ public class EditControlSideDialog extends SideDialogView {
             mKeycodeSpinners[i].setOnItemSelectedListener((SimpleItemSelectedListener) (parent, view, position, id) -> {
                 // Side note, spinner listeners are fired later than all the other ones.
                 // Meaning the internalChanges bool is useless here.
+                git.artdeell.mojo.input.ControlData props = mCurrentlyEditedButton.getProperties();
+                int oldCode = props.keycodes[finalI];
                 if (position < mSpecialArray.size()) {
-                    mCurrentlyEditedButton.getProperties().keycodes[finalI] = mKeycodeSpinners[finalI].getSelectedItemPosition() - mSpecialArray.size();
+                    props.keycodes[finalI] = mKeycodeSpinners[finalI].getSelectedItemPosition() - mSpecialArray.size();
                 } else {
-                    mCurrentlyEditedButton.getProperties().keycodes[finalI] = KeycodeUtils.getValueByIndex(mKeycodeSpinners[finalI].getSelectedItemPosition() - mSpecialArray.size());
+                    props.keycodes[finalI] = KeycodeUtils.getValueByIndex(mKeycodeSpinners[finalI].getSelectedItemPosition() - mSpecialArray.size());
+                }
+                // macro pilih item: siapkan id dasar; kalau slot ini diganti ke aksi lain, contoh ikonnya dihapus
+                if (props.keycodes[finalI] == git.artdeell.mojo.input.ControlData.SPECIALBTN_ITEM
+                        && (props.itemMacro == null || props.itemMacro.isEmpty())) {
+                    props.itemMacro = java.util.UUID.randomUUID().toString().substring(0, 8);
+                }
+                if (oldCode == git.artdeell.mojo.input.ControlData.SPECIALBTN_ITEM
+                        && props.keycodes[finalI] != oldCode && props.itemMacro != null) {
+                    git.artdeell.mojo.input.ItemMacro.delete(parent.getContext(), props.itemMacro + "_" + finalI);
                 }
                 mKeycodeTextviews[finalI].setText((String) mKeycodeSpinners[finalI].getSelectedItem());
             });
