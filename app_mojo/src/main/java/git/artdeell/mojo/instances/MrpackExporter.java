@@ -1,5 +1,7 @@
 package git.artdeell.mojo.instances;
 
+import git.artdeell.mojo.utils.LoadingScreenStyle;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -16,7 +18,8 @@ import java.util.zip.ZipOutputStream;
 
 /**
  * Writes an instance as a Modrinth modpack (.mrpack). Everything goes under "overrides/":
- * icon.webp, options.txt and the config, mods, resourcepacks and shaderpacks folders.
+ * icon.webp, loading_video.mp4 (video loading game milik instance), options.txt and the config, mods,
+ * resourcepacks and shaderpacks folders.
  */
 public final class MrpackExporter {
     private static final String OVERRIDES = "overrides/";
@@ -93,6 +96,9 @@ public final class MrpackExporter {
         long total = 0;
         File icon = instance.getInstanceIconLocation();
         if (icon.isFile()) total += icon.length();
+        File loadingVideo = LoadingScreenStyle.instanceVideoFile(instance);
+        boolean hasLoadingVideo = loadingVideo != null && loadingVideo.isFile();
+        if (hasLoadingVideo) total += loadingVideo.length();
         for (String name : FILES) total += sizeOf(new File(gameDir, name));
         for (String name : FOLDERS) total += sizeOf(new File(gameDir, name));
         Tracker tracker = new Tracker(callback, Math.max(1, total));
@@ -105,6 +111,10 @@ public final class MrpackExporter {
             zip.closeEntry();
 
             if (icon.isFile()) addFile(zip, icon, OVERRIDES + "icon.webp", buffer, tracker);
+            // video loading game khusus instance ikut diekspor; saat diimpor kembali ke folder instance
+            if (hasLoadingVideo) {
+                addFile(zip, loadingVideo, OVERRIDES + LoadingScreenStyle.INSTANCE_VIDEO_NAME, buffer, tracker);
+            }
 
             for (String name : FILES) {
                 File file = new File(gameDir, name);

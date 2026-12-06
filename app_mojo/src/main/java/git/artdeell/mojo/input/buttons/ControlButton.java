@@ -233,7 +233,7 @@ public class ControlButton extends TextView implements ControlInterface {
         }
     }
 
-    private static final long ITEM_MACRO_KEY_DELAY_MS = 180;
+    private static final long ITEM_MACRO_KEY_DELAY_MS = 10;
 
     private void sendOneKey(int keycode, boolean isDown){
         if(keycode >= KeyEvent.KEYCODE_UNKNOWN){

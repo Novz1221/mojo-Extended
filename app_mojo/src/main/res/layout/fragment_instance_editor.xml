@@ -198,6 +198,10 @@
                     android:id="@+id/vprof_editor_renderer_row"
                     layout="@layout/item_gi_loader" />
 
+                <include
+                    android:id="@+id/vprof_editor_loadvideo_row"
+                    layout="@layout/item_gi_loader" />
+
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"

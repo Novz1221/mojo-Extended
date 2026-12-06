@@ -40,6 +40,8 @@ import androidx.preference.SwitchPreferenceCompat;
 import androidx.preference.PreferenceManager;
 
 import git.artdeell.mojo.MojoApplication;
+import git.artdeell.mojo.instances.Instance;
+import git.artdeell.mojo.instances.Instances;
 import git.artdeell.mojo.R;
 import git.artdeell.mojo.Tools;
 
@@ -171,8 +173,43 @@ public final class LoadingScreenStyle {
 
     /** Salin video pilihan apa adanya (tanpa encode ulang) ke penyimpanan app. Maksimal 150 MB. */
     public static boolean saveVideo(Context c, Uri uri, int which) {
-        File out = videoFile(c, which);
-        File tmp = new File(c.getFilesDir(), VIDEO_FILES[which] + ".tmp");
+        return copyVideo(c, uri, videoFile(c, which));
+    }
+
+    /** Nama file video loading game khusus instance, disimpan di dalam folder instance. */
+    public static final String INSTANCE_VIDEO_NAME = "loading_video.mp4";
+
+    public static File instanceVideoFile(Instance instance) {
+        if (instance == null || instance.getRootDirectory() == null) return null;
+        return new File(instance.getRootDirectory(), INSTANCE_VIDEO_NAME);
+    }
+
+    public static boolean hasInstanceVideo(Instance instance) {
+        File f = instanceVideoFile(instance);
+        return f != null && f.isFile() && f.length() > 0;
+    }
+
+    public static boolean saveInstanceVideo(Context c, Uri uri, Instance instance) {
+        File out = instanceVideoFile(instance);
+        return out != null && copyVideo(c, uri, out);
+    }
+
+    public static boolean clearInstanceVideo(Instance instance) {
+        File f = instanceVideoFile(instance);
+        return f == null || !f.exists() || f.delete();
+    }
+
+    /** Video loading game yang dipakai sekarang: milik instance yang dipilih, kalau tidak ada pakai yang global. */
+    private static File resolveGameVideo(Context c) {
+        try {
+            Instance selected = Instances.loadSelectedInstance();
+            if (hasInstanceVideo(selected)) return instanceVideoFile(selected);
+        } catch (RuntimeException ignored) { }
+        return hasVideo(c, VIDEO_GAME) ? videoFile(c, VIDEO_GAME) : null;
+    }
+
+    private static boolean copyVideo(Context c, Uri uri, File out) {
+        File tmp = new File(out.getParentFile(), out.getName() + ".tmp");
         try (InputStream in = c.getContentResolver().openInputStream(uri)) {
             if (in == null) return false;
             long total = 0;
@@ -319,12 +356,13 @@ public final class LoadingScreenStyle {
         Context c = frame.getContext();
         SharedPreferences p = prefs(c);
 
-        boolean video = hasVideo(c, VIDEO_GAME);
+        File gameVideo = resolveGameVideo(c);
+        boolean video = gameVideo != null;
         String mode = effectiveMode(c, p);
         if (video) {
             // video penuh: tanpa lapisan hitam transparan dan tanpa putaran loading
             frame.setBackgroundColor(Color.BLACK);
-            frame.addView(new VideoLayer(c, videoFile(c, VIDEO_GAME), true, null), 0,
+            frame.addView(new VideoLayer(c, gameVideo, true, null), 0,
                     new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         } else if (MODE_COLOR.equals(mode)) {
             frame.setBackgroundColor(parseColor(p));
@@ -646,7 +684,7 @@ public final class LoadingScreenStyle {
             cat.addPreference(splashClear);
 
             Preference gamePick = pref(c, "loadingVideoGamePick", "Video loading game",
-                    "Diulang layar penuh sampai jendela game muncul (tanpa suara). Latar gelap dan putaran loading otomatis hilang.");
+                    "Video bawaan untuk semua instance, diulang layar penuh sampai game muncul (tanpa suara). Tiap instance bisa punya video sendiri di Edit instance.");
             gamePick.setOnPreferenceClickListener(p -> {
                 gameVideoLauncher.launch("video/*");
                 return true;

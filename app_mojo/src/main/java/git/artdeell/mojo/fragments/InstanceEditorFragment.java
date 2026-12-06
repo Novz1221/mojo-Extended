@@ -13,11 +13,13 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.widget.SwitchCompat;
 import androidx.fragment.app.Fragment;
 
+import git.artdeell.mojo.MojoApplication;
 import git.artdeell.mojo.R;
 import git.artdeell.mojo.Tools;
 import git.artdeell.mojo.extra.ExtraConstants;
@@ -30,6 +32,7 @@ import git.artdeell.mojo.multirt.Runtime;
 import git.artdeell.mojo.instances.InstanceIconProvider;
 import git.artdeell.mojo.utils.profiles.VersionSelectorDialog;
 import git.artdeell.mojo.utils.CropperUtils;
+import git.artdeell.mojo.utils.LoadingScreenStyle;
 import git.artdeell.mojo.utils.M3Dialog;
 
 import java.io.IOException;
@@ -44,7 +47,7 @@ public class InstanceEditorFragment extends Fragment implements CropperUtils.Cro
     private String mSelectedControlLayout;
     private String mVersionId;
     private View mSaveButton, mDeleteButton;
-    private LoaderRow mVersionRow, mControlRow, mRuntimeRow, mRendererRow;
+    private LoaderRow mVersionRow, mControlRow, mRuntimeRow, mRendererRow, mLoadingVideoRow;
     private View mDataRow;
     private TextView mDataSummary;
     private EditText mDefaultName, mDefaultJvmArgument;
@@ -52,6 +55,22 @@ public class InstanceEditorFragment extends Fragment implements CropperUtils.Cro
     private SwitchCompat mSharedDataSwitch;
     private int mRecommendedIconSize;
     private final ActivityResultLauncher<?> mCropperLauncher = CropperUtils.registerCropper(this, this);
+
+    // video loading game khusus instance ini, disimpan di folder instance (loading_video.mp4)
+    private final ActivityResultLauncher<String> mLoadingVideoLauncher =
+            registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
+                if (uri == null || mInstance == null) return;
+                Context app = requireContext().getApplicationContext();
+                Instance target = mInstance;
+                MojoApplication.sExecutorService.submit(() -> {
+                    boolean saved = LoadingScreenStyle.saveInstanceVideo(app, uri, target);
+                    Tools.runOnUiThread(() -> {
+                        Toast.makeText(app, saved ? "Video loading instance disimpan." : "Gagal menyimpan video (maksimal 150 MB).",
+                                Toast.LENGTH_SHORT).show();
+                        if (isAdded()) updateLoadingVideoSummary();
+                    });
+                });
+            });
 
     private List<Runtime> mRuntimes;
     private int mRuntimeIndex;
@@ -119,6 +138,22 @@ public class InstanceEditorFragment extends Fragment implements CropperUtils.Cro
             dialogFragment.show(getChildFragmentManager(), "delete_dialog_confirm");
         });
 
+        mLoadingVideoRow.view.setOnClickListener(v -> {
+            if (mInstance == null) return;
+            boolean has = LoadingScreenStyle.hasInstanceVideo(mInstance);
+            CharSequence[] items = has
+                    ? new CharSequence[]{"Ganti video", "Hapus video (pakai bawaan)"}
+                    : new CharSequence[]{"Pilih video"};
+            M3Dialog.choose(v.getContext(), "Video loading game (instance ini)", items, -1, index -> {
+                if (index == 0) {
+                    mLoadingVideoLauncher.launch("video/*");
+                } else {
+                    LoadingScreenStyle.clearInstanceVideo(mInstance);
+                    Toast.makeText(v.getContext(), "Video dihapus.", Toast.LENGTH_SHORT).show();
+                    updateLoadingVideoSummary();
+                }
+            });
+        });
         mControlRow.view.setOnClickListener(getControlSelectListener());
         mVersionRow.view.setOnClickListener(getVersionSelectListener());
 
@@ -214,6 +249,14 @@ public class InstanceEditorFragment extends Fragment implements CropperUtils.Cro
         updateControlSummary();
         mSharedDataSwitch.setChecked(instance.sharedData);
         mDataSummary.setText(instance.sharedData ? R.string.instance_shared_data_on : R.string.instance_shared_data_off);
+        updateLoadingVideoSummary();
+    }
+
+    private void updateLoadingVideoSummary() {
+        if (mInstance == null || mLoadingVideoRow == null) return;
+        mLoadingVideoRow.setSummary(LoadingScreenStyle.hasInstanceVideo(mInstance)
+                ? "Video khusus instance ini (tersimpan di folder instance)"
+                : "Memakai video bawaan dari Settings - Misc");
     }
 
     private String getRuntimeLabel(int index) {
@@ -237,6 +280,10 @@ public class InstanceEditorFragment extends Fragment implements CropperUtils.Cro
                 R.drawable.ic_m3_settings, R.string.pedit_java_runtime);
         mRendererRow = new LoaderRow(view.findViewById(R.id.vprof_editor_renderer_row),
                 R.drawable.ic_m3_bulb, R.string.pedit_renderer);
+
+        mLoadingVideoRow = new LoaderRow(view.findViewById(R.id.vprof_editor_loadvideo_row),
+                R.drawable.ic_m3_game, R.string.pedit_renderer);
+        ((TextView) mLoadingVideoRow.view.findViewById(R.id.gi_title)).setText("Video loading game");
 
         mDefaultName = view.findViewById(R.id.vprof_editor_instance_name);
         mDefaultJvmArgument = view.findViewById(R.id.vprof_editor_jre_args);
