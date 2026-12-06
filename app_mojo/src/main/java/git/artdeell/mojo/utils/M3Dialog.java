@@ -1,6 +1,10 @@
 package git.artdeell.mojo.utils;
 
 import android.app.Dialog;
+import android.content.res.ColorStateList;
+import android.text.TextUtils;
+import android.text.format.Formatter;
+import android.widget.ProgressBar;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
@@ -209,5 +213,71 @@ public final class M3Dialog {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
         return dialog;
+    }
+
+    /** Dialog progres dengan bar, persen, ukuran, dan nama file yang sedang diproses. Tidak bisa ditutup pengguna. */
+    public static final class Progress {
+        private final Context context;
+        private final Dialog dialog;
+        private final TextView file, info;
+        private final ProgressBar bar;
+
+        private Progress(Context context, CharSequence title) {
+            this.context = context;
+            LinearLayout card = card(context);
+            card.addView(label(context, title, 19, R.color.m3_text));
+
+            file = label(context, "", 13, R.color.m3_text);
+            file.setSingleLine(true);
+            file.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            file.setAlpha(0.7f);
+            LinearLayout.LayoutParams fileLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            fileLp.topMargin = dp(context, 10);
+            card.addView(file, fileLp);
+
+            bar = new ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(100);
+            bar.setProgressTintList(ColorStateList.valueOf(ContextCompat.getColor(context, R.color.m3_primary)));
+            bar.setProgressBackgroundTintList(ColorStateList.valueOf(
+                    (ContextCompat.getColor(context, R.color.m3_text) & 0x00FFFFFF) | 0x33000000));
+            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 8));
+            barLp.topMargin = dp(context, 12);
+            card.addView(bar, barLp);
+
+            info = label(context, "0%", 14, R.color.m3_primary);
+            LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            infoLp.topMargin = dp(context, 8);
+            card.addView(info, infoLp);
+
+            dialog = show(context, card, 0.85f);
+            dialog.setCancelable(false);
+            dialog.setCanceledOnTouchOutside(false);
+        }
+
+        /** Panggil dari thread UI. total = 0 kalau ukuran tidak diketahui. */
+        public void update(int percent, @Nullable CharSequence currentFile, long done, long total) {
+            int p = Math.max(0, Math.min(100, percent));
+            bar.setProgress(p);
+            if (currentFile != null) file.setText(currentFile);
+            String size = total > 0
+                    ? "  •  " + Formatter.formatShortFileSize(context, done) + " / " + Formatter.formatShortFileSize(context, total)
+                    : "";
+            info.setText(p + "%" + size);
+        }
+
+        public void dismiss() {
+            try {
+                dialog.dismiss();
+            } catch (RuntimeException ignored) {
+                // activity sudah ditutup
+            }
+        }
+    }
+
+    public static Progress progress(Context context, CharSequence title) {
+        return new Progress(context, title);
     }
 }

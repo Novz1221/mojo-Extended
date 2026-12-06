@@ -215,25 +215,38 @@ public class ControlButton extends TextView implements ControlInterface {
         setActivated(isDown);
         int[] codes = mProperties.keycodes;
         boolean hasItem = mProperties.containsKeycode(ControlData.SPECIALBTN_ITEM);
+        // semua slot mapping bertipe ITEM; kalau ada lebih dari satu, tombol memilih item bergantian
+        int itemCount = 0;
+        for(int code : codes) if(code == ControlData.SPECIALBTN_ITEM) itemCount++;
+        if(isDown && itemCount > 0) {
+            if(mProperties.itemMacro == null || mProperties.itemMacro.isEmpty())
+                mProperties.itemMacro = java.util.UUID.randomUUID().toString().substring(0, 8);
+            final String[] ids = new String[itemCount];
+            int n = 0;
+            for(int i = 0; i < codes.length; i++)
+                if(codes[i] == ControlData.SPECIALBTN_ITEM) ids[n++] = mProperties.itemMacro + "_" + i;
+            if(itemCount == 1) {
+                git.artdeell.mojo.input.ItemMacro.trigger(getControlLayoutParent().getGameSurface(), ids[0]);
+            }else{
+                git.artdeell.mojo.input.ItemMacro.triggerCycle(getControlLayoutParent().getGameSurface(), ids, mItemCycle,
+                        k -> mItemCycle = (k + 1) % ids.length);
+            }
+        }
         for(int i = 0; i < codes.length; i++){
             final int keycode = codes[i];
             if(keycode == ControlData.SPECIALBTN_ITEM){
-                // pilih item di hotbar; tiap slot mapping punya contoh ikon sendiri
-                if(isDown) {
-                    if(mProperties.itemMacro == null || mProperties.itemMacro.isEmpty())
-                        mProperties.itemMacro = java.util.UUID.randomUUID().toString().substring(0, 8);
-                    git.artdeell.mojo.input.ItemMacro.trigger(getControlLayoutParent().getGameSurface(), mProperties.itemMacro + "_" + i);
-                }
+                continue;
             }else if(hasItem){
                 // beri waktu agar item terpilih dulu sebelum tombol lain di mapping ditekan/dilepas
-                postDelayed(() -> sendOneKey(keycode, isDown), ITEM_MACRO_KEY_DELAY_MS);
+                postDelayed(() -> sendOneKey(keycode, isDown), git.artdeell.mojo.input.ItemMacro.followDelayMs());
             }else{
                 sendOneKey(keycode, isDown);
             }
         }
     }
 
-    private static final long ITEM_MACRO_KEY_DELAY_MS = 10;
+    /** Item berikutnya yang dicoba kalau tombol punya 2+ aksi ITEM. */
+    private int mItemCycle = 0;
 
     private void sendOneKey(int keycode, boolean isDown){
         if(keycode >= KeyEvent.KEYCODE_UNKNOWN){

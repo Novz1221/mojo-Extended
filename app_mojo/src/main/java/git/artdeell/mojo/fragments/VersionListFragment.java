@@ -1,5 +1,6 @@
 package git.artdeell.mojo.fragments;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -250,10 +251,13 @@ public class VersionListFragment extends Fragment {
         Instance instance = mExportInstance;
         mExportInstance = null;
         if (uri == null || instance == null || !isAdded()) return;
+        Activity activity = requireActivity();
         Context context = requireContext().getApplicationContext();
         String name = displayName(context, instance);
-        Toast.makeText(context, R.string.m3_export_mrpack_busy, Toast.LENGTH_SHORT).show();
-        // bar progress di pojok kiri bawah: teks = file yang sedang ditulis, persen = byte yang sudah masuk
+        // dialog progres di tengah layar (bar, persen, ukuran, dan file yang sedang ditulis)
+        M3Dialog.Progress progress = M3Dialog.progress(activity, context.getString(R.string.m3_export_mrpack_busy));
+        progress.update(0, name, 0, 0);
+        // bar progress di pojok kiri bawah tetap ikut diperbarui
         ProgressLayout.setProgress(ProgressLayout.EXPORT_MODPACK, 0, R.string.m3_export_mrpack_progress, name);
         MojoApplication.sExecutorService.execute(() -> {
             try (OutputStream out = context.getContentResolver().openOutputStream(uri)) {
@@ -262,13 +266,16 @@ public class VersionListFragment extends Fragment {
                     int percent = (int) Math.min(100, (done * 100L) / Math.max(1, total));
                     ProgressLayout.setProgress(ProgressLayout.EXPORT_MODPACK, percent,
                             R.string.m3_export_mrpack_progress, current);
+                    Tools.runOnUiThread(() -> progress.update(percent, current, done, total));
                 });
+                Tools.runOnUiThread(() -> progress.update(100, null, 0, 0));
                 Tools.runOnUiThread(() -> Toast.makeText(context, R.string.m3_export_mrpack_done, Toast.LENGTH_LONG).show());
             } catch (IOException e) {
                 Tools.runOnUiThread(() -> Toast.makeText(context,
                         context.getString(R.string.m3_export_mrpack_failed, e.getMessage()), Toast.LENGTH_LONG).show());
             } finally {
                 ProgressLayout.clearProgress(ProgressLayout.EXPORT_MODPACK);
+                Tools.runOnUiThread(progress::dismiss);
             }
         });
     }

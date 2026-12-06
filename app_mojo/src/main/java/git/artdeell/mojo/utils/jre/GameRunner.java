@@ -307,6 +307,7 @@ public class GameRunner {
             javaArgList.add("-javaagent:" + Tools.DIR_DATA + "/authlib-injector/authlib-injector.jar=" + skinServer.url());
         }
         addNoBlocklistArgs(javaArgList);
+        addItemAgentArgs(javaArgList, versionId, runtime);
 
         mergeMoJsonArgs(javaArgList, getMoJsonJvmArgs(versionId));
 
@@ -388,6 +389,39 @@ public class GameRunner {
         String injectorUrl = account.authType.injectorUrl;
         if(injectorUrl == null) return;
         javaArgList.add("-javaagent:"+Tools.DIR_DATA+"/authlib-injector/authlib-injector.jar="+injectorUrl);
+    }
+
+    private static final java.util.regex.Pattern MC_26_3 = java.util.regex.Pattern.compile("(?<![0-9.])26\\.3(?![0-9])");
+
+    /**
+     * Agent pembaca inventory untuk macro item. Hanya dipasang untuk Minecraft 26.3 (kelas game tidak
+     * diobfuskasi), dan hanya kalau runtime Java-nya punya modul java.instrument.
+     */
+    private static void addItemAgentArgs(List<String> javaArgList, String versionId, Runtime runtime) {
+        if (versionId == null || !MC_26_3.matcher(versionId).find()) return;
+        File jar = new File(Tools.DIR_DATA, "itemagent/item_agent.jar");
+        if (!jar.isFile()) {
+            Log.w("GameRunner", "Item agent missing, skipping: " + jar);
+            return;
+        }
+        try {
+            File home = MultiRTUtils.getRuntimeHome(runtime.name);
+            if (!new File(home, "lib/libinstrument.so").exists()) {
+                Log.w("GameRunner", "Runtime " + runtime.name + " has no libinstrument.so, item agent disabled");
+                return;
+            }
+        } catch (RuntimeException e) {
+            return;
+        }
+        File ipc = new File(Tools.DIR_DATA, "item_agent");
+        FileUtils.ensureDirectorySilently(ipc);
+        // buang sisa sesi sebelumnya supaya launcher tidak mengira agent masih hidup
+        for (String name : new String[]{"inventory.json", "cmd.txt", "ack.txt"}) {
+            File f = new File(ipc, name);
+            if (f.exists()) //noinspection ResultOfMethodCallIgnored
+                f.delete();
+        }
+        javaArgList.add("-javaagent:" + jar.getAbsolutePath() + "=" + ipc.getAbsolutePath());
     }
 
     private static void addNoBlocklistArgs(List<String> javaArgList) {
