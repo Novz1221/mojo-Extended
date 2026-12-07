@@ -4,14 +4,23 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.RenderEffect;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -20,6 +29,7 @@ import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
@@ -33,6 +43,9 @@ import androidx.preference.SwitchPreferenceCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import java.io.File;
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 
@@ -41,13 +54,14 @@ import git.artdeell.mojo.R;
 import git.artdeell.mojo.Tools;
 
 /**
- * Video latar untuk menu launcher + efek kaca buram (blur) seperti OS modern. Semuanya ada di file ini:
- * lapisan video, blur, panel kaca transparan, dan menu pengaturannya.
+ * Video latar untuk menu launcher + panel kaca buram ("frosted glass") seperti OS modern.
  *
- * - Video dipasang di belakang seluruh layar launcher. Latar polos (m3_bg) di semua layar dibuat transparan
- *   supaya videonya kelihatan penuh, dengan lapisan gelap tipis agar teks tetap terbaca.
- * - Blur hanya bisa dinyalakan saat video dipasang (dan perlu Android 12+). Saat nyala: video dibuat buram,
- *   dan panel/kartu jadi kaca transparan dengan tepi terang tipis.
+ * - Video dipasang di belakang seluruh layar launcher dan tetap TAJAM. Latar polos (m3_bg) di semua layar
+ *   dibuat transparan, dengan lapisan gelap tipis agar teks terbaca.
+ * - Blur hanya bisa dinyalakan saat video dipasang. Saat nyala, setiap panel/kartu menampilkan versi BURAM
+ *   dari bagian video tepat di belakangnya (video di sekitarnya tetap jelas), plus tint transparan, kilau
+ *   tipis, dan tepi terang. Bagian buram diperbarui ~15x per detik dari foto kecil video, jadi tetap
+ *   bergerak mengikuti video dan ikut bergeser saat daftar di-scroll.
  */
 public final class LauncherBackground {
     public static final String KEY_BLUR = "launcherBlur";
@@ -57,7 +71,9 @@ public final class LauncherBackground {
     private static final String FILE = "launcher_bg.mp4";
     private static final String TAG_LAYER = "mojo_launcher_bg_video";
     private static final String TAG_DIM = "mojo_launcher_bg_dim";
-    private static final int GLASS_ALPHA = 0x73;
+    private static final int TINT_ALPHA = 0x59;
+
+    private static Backdrop sBackdrop;
 
     private LauncherBackground() { }
 
@@ -77,15 +93,27 @@ public final class LauncherBackground {
     }
 
     public static boolean blurSupported() {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.N;
     }
 
-    /** Blur aktif hanya kalau dinyalakan, ada video, dan Android 12+. */
+    /** Blur aktif hanya kalau dinyalakan dan video terpasang. */
     public static boolean isBlurOn(Context c) {
         return prefs(c).getBoolean(KEY_BLUR, false) && hasVideo(c) && blurSupported();
     }
 
     // ------------------------------------------------------------------ pemasangan di LauncherActivity
+
+    private static final class Env {
+        final boolean glass;
+        final int baseColor;
+        final Backdrop backdrop;
+
+        Env(boolean glass, int baseColor, Backdrop backdrop) {
+            this.glass = glass;
+            this.baseColor = baseColor;
+            this.backdrop = backdrop;
+        }
+    }
 
     /** Panggil di onCreate setelah setContentView. Tidak melakukan apa-apa kalau video belum dipasang. */
     public static void install(FragmentActivity act) {
@@ -94,33 +122,65 @@ public final class LauncherBackground {
         if (content == null || content.getChildCount() == 0) return;
         View first = content.getChildAt(0);
         if (!(first instanceof FrameLayout)) return;
-        FrameLayout root = (FrameLayout) first;
+        final FrameLayout root = (FrameLayout) first;
         if (root.findViewWithTag(TAG_LAYER) != null) return;
 
         final boolean glass = isBlurOn(act);
         final int baseColor = ContextCompat.getColor(act, R.color.m3_bg);
 
         root.setBackgroundColor(Color.BLACK);
-        LoadingScreenStyle.VideoLayer layer = new LoadingScreenStyle.VideoLayer(act, videoFile(act), true, null);
+        final LoadingScreenStyle.VideoLayer layer = new LoadingScreenStyle.VideoLayer(act, videoFile(act), true, null);
         layer.setTag(TAG_LAYER);
         root.addView(layer, 0, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // pemotongan (center-crop) lewat ukuran view, supaya foto video untuk blur sejajar dengan layar
+        final int[] vs = new int[2];
+        layer.setSizeListener((vw, vh) -> {
+            vs[0] = vw;
+            vs[1] = vh;
+            fit(root, layer, vw, vh);
+        });
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (vs[0] > 0) fit(root, layer, vs[0], vs[1]);
+        });
+
         View dim = new View(act);
         dim.setTag(TAG_DIM);
         root.addView(dim, 1, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        Backdrop backdrop = null;
+        if (glass) {
+            backdrop = new Backdrop(layer);
+            sBackdrop = backdrop;
+            backdrop.start();
+        }
         refreshLive(act);
 
-        // UI yang sudah ada + layar-layar yang dibuat belakangan
-        for (int i = 2; i < root.getChildCount(); i++) process(root.getChildAt(i), glass, baseColor);
+        final Env env = new Env(glass, baseColor, backdrop);
+        for (int i = 2; i < root.getChildCount(); i++) process(root.getChildAt(i), env);
         act.getSupportFragmentManager().registerFragmentLifecycleCallbacks(
                 new FragmentManager.FragmentLifecycleCallbacks() {
                     @Override
                     public void onFragmentViewCreated(@NonNull FragmentManager fm, @NonNull Fragment f,
                                                       @NonNull View v, android.os.Bundle savedInstanceState) {
-                        process(v, glass, baseColor);
+                        process(v, env);
                     }
                 }, true);
+    }
+
+    private static void fit(FrameLayout root, View layer, int vw, int vh) {
+        int rw = root.getWidth(), rh = root.getHeight();
+        if (rw <= 0 || rh <= 0 || vw <= 0 || vh <= 0) return;
+        float s = Math.max((float) rw / vw, (float) rh / vh);
+        int w = Math.round(vw * s), h = Math.round(vh * s);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) layer.getLayoutParams();
+        if (lp.width == w && lp.height == h && lp.gravity == Gravity.CENTER) return;
+        lp.width = w;
+        lp.height = h;
+        lp.gravity = Gravity.CENTER;
+        layer.setLayoutParams(lp);
     }
 
     /** Perbarui kekuatan blur dan kegelapan tanpa membuat ulang layar (dipakai slider). */
@@ -128,19 +188,14 @@ public final class LauncherBackground {
         ViewGroup content = act.findViewById(android.R.id.content);
         if (content == null) return;
         SharedPreferences p = prefs(act);
-        View layer = content.findViewWithTag(TAG_LAYER);
         View dim = content.findViewWithTag(TAG_DIM);
-        if (dim != null) {
-            int pct = Math.max(0, Math.min(80, p.getInt(KEY_DIM, 35)));
-            dim.setBackgroundColor(Color.argb(pct * 255 / 100, 0, 0, 0));
-        }
-        if (layer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (isBlurOn(act)) {
-                float r = Math.max(1, p.getInt(KEY_BLUR_RADIUS, 25)) * act.getResources().getDisplayMetrics().density;
-                layer.setRenderEffect(RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP));
-            } else {
-                layer.setRenderEffect(null);
-            }
+        int pct = Math.max(0, Math.min(80, p.getInt(KEY_DIM, 35)));
+        int dimAlpha = pct * 255 / 100;
+        if (dim != null) dim.setBackgroundColor(Color.argb(dimAlpha, 0, 0, 0));
+        Backdrop b = sBackdrop;
+        if (b != null) {
+            b.dimAlpha = dimAlpha;
+            b.radius = Math.max(1, Math.round(p.getInt(KEY_BLUR_RADIUS, 25) / 6f));
         }
     }
 
@@ -153,19 +208,201 @@ public final class LauncherBackground {
     public static void pause(Activity act) {
         LoadingScreenStyle.VideoLayer l = layerOf(act);
         if (l != null) l.pausePlayer();
+        if (sBackdrop != null) sBackdrop.stop();
     }
 
     public static void resume(Activity act) {
         LoadingScreenStyle.VideoLayer l = layerOf(act);
         if (l != null) l.resumePlayer();
+        if (sBackdrop != null) sBackdrop.start();
     }
 
     public static void release(Activity act) {
         LoadingScreenStyle.VideoLayer l = layerOf(act);
         if (l != null) l.stopPlayer();
+        if (sBackdrop != null) {
+            sBackdrop.stop();
+            sBackdrop = null;
+        }
     }
 
-    // ------------------------------------------------------------------ kaca
+    // ------------------------------------------------------------------ foto buram video
+
+    /**
+     * Foto kecil video yang dikaburkan, diperbarui ~15x/detik. Isinya seluruh area view video, jadi
+     * bagian untuk satu panel dihitung dari posisi panel terhadap view video.
+     */
+    private static final class Backdrop {
+        final LoadingScreenStyle.VideoLayer layer;
+        final Handler handler = new Handler(Looper.getMainLooper());
+        final List<WeakReference<View>> clients = new ArrayList<>();
+        volatile Bitmap bmp;
+        volatile boolean ready;
+        volatile int radius = 4;
+        volatile int dimAlpha;
+        private int[] px;
+        private boolean running;
+        private final Runnable tick = this::tick;
+
+        Backdrop(LoadingScreenStyle.VideoLayer layer) {
+            this.layer = layer;
+        }
+
+        void start() {
+            if (running) return;
+            running = true;
+            handler.post(tick);
+        }
+
+        void stop() {
+            running = false;
+            handler.removeCallbacks(tick);
+        }
+
+        void register(View v) {
+            clients.add(new WeakReference<>(v));
+        }
+
+        private void tick() {
+            if (!running) return;
+            try {
+                int lw = layer.getWidth(), lh = layer.getHeight();
+                if (lw > 0 && lh > 0 && layer.isAvailable()) {
+                    int bw = 160, bh = Math.max(16, Math.round(160f * lh / lw));
+                    Bitmap b = bmp;
+                    if (b == null || b.getHeight() != bh) {
+                        b = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+                        px = new int[bw * bh];
+                        bmp = b;
+                        ready = false;
+                    }
+                    layer.getBitmap(b);
+                    blur(b, px, radius);
+                    ready = true;
+                    invalidateClients();
+                }
+            } catch (Throwable ignored) { }
+            handler.postDelayed(tick, 66);
+        }
+
+        private void invalidateClients() {
+            for (int i = clients.size() - 1; i >= 0; i--) {
+                View v = clients.get(i).get();
+                if (v == null) clients.remove(i);
+                else if (v.isShown()) v.invalidate();
+            }
+        }
+
+        /** Box blur 2 putaran (mendekati gaussian) langsung pada piksel foto kecil. */
+        private static void blur(Bitmap b, int[] px, int r) {
+            int w = b.getWidth(), h = b.getHeight();
+            b.getPixels(px, 0, w, 0, 0, w, h);
+            int[] tmp = new int[Math.max(w, h)];
+            for (int pass = 0; pass < 2; pass++) {
+                for (int y = 0; y < h; y++) box(px, y * w, 1, w, r, tmp);
+                for (int x = 0; x < w; x++) box(px, x, w, h, r, tmp);
+            }
+            b.setPixels(px, 0, w, 0, 0, w, h);
+        }
+
+        private static void box(int[] px, int start, int step, int n, int r, int[] tmp) {
+            long sr = 0, sg = 0, sb = 0;
+            int win = 2 * r + 1;
+            for (int i = -r; i <= r; i++) {
+                int c = px[start + Math.max(0, Math.min(n - 1, i)) * step];
+                sr += (c >> 16) & 0xFF;
+                sg += (c >> 8) & 0xFF;
+                sb += c & 0xFF;
+            }
+            for (int i = 0; i < n; i++) {
+                tmp[i] = 0xFF000000 | ((int) (sr / win) << 16) | ((int) (sg / win) << 8) | (int) (sb / win);
+                int add = px[start + Math.min(n - 1, i + r + 1) * step];
+                int rem = px[start + Math.max(0, i - r) * step];
+                sr += ((add >> 16) & 0xFF) - ((rem >> 16) & 0xFF);
+                sg += ((add >> 8) & 0xFF) - ((rem >> 8) & 0xFF);
+                sb += (add & 0xFF) - (rem & 0xFF);
+            }
+            for (int i = 0; i < n; i++) px[start + i * step] = tmp[i];
+        }
+    }
+
+    // ------------------------------------------------------------------ panel kaca
+
+    /** Latar kaca: bagian buram video di belakang view + tint, kilau, dan tepi terang. */
+    private static final class GlassDrawable extends Drawable {
+        private final View view;
+        private final Backdrop bd;
+        private final int tint;
+        private final float[] radii;
+        private final Path path = new Path();
+        private final RectF rect = new RectF();
+        private final Rect src = new Rect(), dst = new Rect();
+        private final int[] la = new int[2], lb = new int[2];
+        private final Paint bmpPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint hl = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        GlassDrawable(View view, Backdrop bd, int tint, float[] radii) {
+            this.view = view;
+            this.bd = bd;
+            this.tint = tint;
+            this.radii = radii;
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeWidth(Math.max(1f, view.getResources().getDisplayMetrics().density));
+            stroke.setColor(0x38FFFFFF);
+        }
+
+        @Override
+        protected void onBoundsChange(Rect b) {
+            rect.set(b);
+            path.reset();
+            path.addRoundRect(rect, radii, Path.Direction.CW);
+            hl.setShader(new LinearGradient(0, b.top, 0, b.bottom, 0x2EFFFFFF, 0x08FFFFFF, Shader.TileMode.CLAMP));
+        }
+
+        @Override
+        public void draw(@NonNull Canvas c) {
+            Rect b = getBounds();
+            if (b.isEmpty()) return;
+            c.save();
+            c.clipPath(path);
+            Bitmap bmp = bd.bmp;
+            View layer = bd.layer;
+            if (bd.ready && bmp != null && layer.getWidth() > 0 && layer.getHeight() > 0) {
+                view.getLocationOnScreen(la);
+                layer.getLocationOnScreen(lb);
+                float sx = (float) bmp.getWidth() / layer.getWidth();
+                float sy = (float) bmp.getHeight() / layer.getHeight();
+                float rx = la[0] - lb[0], ry = la[1] - lb[1];
+                int l = Math.max(0, Math.round(rx * sx)), t = Math.max(0, Math.round(ry * sy));
+                int r = Math.min(bmp.getWidth(), Math.round((rx + b.width()) * sx));
+                int bt = Math.min(bmp.getHeight(), Math.round((ry + b.height()) * sy));
+                if (r > l && bt > t) {
+                    src.set(l, t, r, bt);
+                    dst.set(b);
+                    c.drawBitmap(bmp, src, dst, bmpPaint);
+                }
+            }
+            if (bd.dimAlpha > 0) c.drawColor(Color.argb(bd.dimAlpha, 0, 0, 0));
+            fill.setColor(tint);
+            c.drawPath(path, fill);
+            c.drawPath(path, hl);
+            c.restore();
+            c.drawPath(path, stroke);
+        }
+
+        @Override
+        public void setAlpha(int alpha) { }
+
+        @Override
+        public void setColorFilter(android.graphics.ColorFilter colorFilter) { }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+    }
 
     private static final Map<RecyclerView, Boolean> sWatched = new WeakHashMap<>();
 
@@ -173,10 +410,10 @@ public final class LauncherBackground {
         return (color & 0x00FFFFFF) | (alpha << 24);
     }
 
-    /** Ubah latar polos jadi transparan; di mode kaca, kartu juga jadi kaca (transparan + tepi terang). */
-    private static void process(View v, boolean glass, int baseColor) {
+    /** Latar polos jadi transparan; di mode kaca, kartu jadi panel kaca buram. */
+    private static void process(View v, Env env) {
         try {
-            applyBackground(v, glass, baseColor);
+            applyBackground(v, env);
         } catch (RuntimeException ignored) { }
         if (v instanceof RecyclerView) {
             RecyclerView rv = (RecyclerView) v;
@@ -185,7 +422,7 @@ public final class LauncherBackground {
                     rv.addOnChildAttachStateChangeListener(new RecyclerView.OnChildAttachStateChangeListener() {
                         @Override
                         public void onChildViewAttachedToWindow(@NonNull View view) {
-                            process(view, glass, baseColor);
+                            process(view, env);
                         }
 
                         @Override
@@ -196,56 +433,62 @@ public final class LauncherBackground {
         }
         if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
-            for (int i = 0; i < g.getChildCount(); i++) process(g.getChildAt(i), glass, baseColor);
+            for (int i = 0; i < g.getChildCount(); i++) process(g.getChildAt(i), env);
         }
     }
 
-    private static final class Glass extends LayerDrawable {
-        Glass(Drawable[] layers) {
-            super(layers);
-        }
-    }
-
-    private static void applyBackground(View v, boolean glass, int baseColor) {
+    private static void applyBackground(View v, Env env) {
         Drawable bg = v.getBackground();
+        if (bg instanceof GlassDrawable) return;
         if (bg instanceof ColorDrawable) {
             int c = ((ColorDrawable) bg).getColor();
             if (Color.alpha(c) != 255) return;
-            if (c == baseColor) v.setBackgroundColor(Color.TRANSPARENT); // latar dasar: biarkan video terlihat
-            else if (glass) v.setBackgroundColor(withAlpha(c, GLASS_ALPHA));
+            if (c == env.baseColor) {
+                v.setBackgroundColor(Color.TRANSPARENT); // latar dasar: biarkan video terlihat
+            } else if (env.glass && env.backdrop != null) {
+                v.setBackgroundColor(withAlpha(c, TINT_ALPHA));
+                glassWhenLaidOut(v, env, withAlpha(c, TINT_ALPHA), new float[8], false);
+            }
             return;
         }
-        if (!glass || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return;
-        if (!(bg instanceof GradientDrawable) || bg instanceof Glass) return;
+        if (!env.glass || env.backdrop == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return;
+        if (!(bg instanceof GradientDrawable)) return;
         GradientDrawable gd = (GradientDrawable) bg.mutate();
         ColorStateList cs = gd.getColor();
         if (cs == null || Color.alpha(cs.getDefaultColor()) != 255) return;
-        gd.setColor(withAlpha(cs.getDefaultColor(), GLASS_ALPHA));
-        final float[] radii = gd.getCornerRadii();
-        final float radius = gd.getCornerRadius();
-        final GradientDrawable base = gd;
-        // lapisan kilau + tepi terang ditambahkan setelah ukuran view diketahui (bentuk lingkaran dilewati)
-        Runnable addHighlight = () -> {
+        int tint = withAlpha(cs.getDefaultColor(), TINT_ALPHA);
+        gd.setColor(tint);
+        float[] radii = gd.getCornerRadii();
+        boolean uniformZero = false;
+        if (radii == null) {
+            float r = gd.getCornerRadius();
+            radii = new float[8];
+            java.util.Arrays.fill(radii, r);
+            uniformZero = r <= 0f;
+        }
+        glassWhenLaidOut(v, env, tint, radii, uniformZero);
+    }
+
+    /** Ganti latar dengan GlassDrawable setelah ukuran view diketahui; tombol bulat/kecil dilewati. */
+    private static void glassWhenLaidOut(View v, Env env, int tint, float[] radii, boolean maybeRound) {
+        final Runnable apply = () -> {
             int w = v.getWidth(), h = v.getHeight();
-            if (w <= 0 || h <= 0 || v.getBackground() != base) return;
-            boolean roundButton = Math.abs(w - h) <= 2 && radius <= 0f && radii == null;
-            if (roundButton) return;
-            GradientDrawable hl = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{0x2EFFFFFF, 0x08FFFFFF});
-            if (radii != null) hl.setCornerRadii(radii);
-            else hl.setCornerRadius(radius);
-            hl.setStroke(Math.max(1, Math.round(v.getResources().getDisplayMetrics().density)), 0x38FFFFFF);
-            v.setBackground(new Glass(new Drawable[]{base, hl}));
+            float d = v.getResources().getDisplayMetrics().density;
+            if (w < 40 * d || h < 40 * d) return;
+            if (maybeRound && Math.abs(w - h) <= 2) return;
+            if (v.getBackground() instanceof GlassDrawable) return;
+            v.setBackground(new GlassDrawable(v, env.backdrop, tint, radii));
+            env.backdrop.register(v);
         };
         if (v.getWidth() > 0) {
-            addHighlight.run();
+            apply.run();
         } else {
             v.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
                 @Override
                 public void onLayoutChange(View view, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
                     if (view.getWidth() <= 0) return;
                     view.removeOnLayoutChangeListener(this);
-                    addHighlight.run();
+                    apply.run();
                 }
             });
         }
@@ -343,7 +586,7 @@ public final class LauncherBackground {
             dimPref.setMax(80);
             dimPref.setShowSeekBarValue(true);
             dimPref.setTitle("Kegelapan video");
-            dimPref.setSummary("Lapisan gelap tipis supaya teks mudah dibaca.");
+            dimPref.setSummary("Lapisan gelap tipis di atas video supaya teks mudah dibaca.");
             dimPref.setOnPreferenceChangeListener((p, v) -> {
                 p.getSharedPreferences().edit().putInt(KEY_DIM, (Integer) v).apply();
                 refreshLive(fragment.requireActivity());
@@ -363,8 +606,8 @@ public final class LauncherBackground {
             blurPref.setEnabled(has && supported);
             radiusPref.setEnabled(has && supported && prefs(c).getBoolean(KEY_BLUR, false));
             blurPref.setSummary(!has ? "Hanya bisa diaktifkan setelah video latar launcher dipasang."
-                    : (!supported ? "Perlu Android 12 atau lebih baru."
-                    : "Video jadi buram dan panel menjadi kaca transparan."));
+                    : (!supported ? "Perlu Android 7 atau lebih baru."
+                    : "Panel menjadi kaca buram: video tetap jelas, panel mengaburkan bagian video di belakangnya."));
         }
     }
 }

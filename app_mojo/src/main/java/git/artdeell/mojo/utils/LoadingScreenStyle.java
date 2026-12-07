@@ -246,6 +246,16 @@ public final class LoadingScreenStyle {
         private int vw, vh;
         private boolean stopped;
         private boolean prepared;
+        private SizeListener sizeListener;
+
+        interface SizeListener {
+            void onVideoSize(int w, int h);
+        }
+
+        /** Kalau diisi, pemotongan (crop) diurus lewat ukuran view oleh pemilik, bukan matriks. */
+        void setSizeListener(SizeListener l) {
+            sizeListener = l;
+        }
 
         VideoLayer(Context c, File file, boolean loop, Runnable onEnd) {
             super(c);
@@ -272,7 +282,8 @@ public final class LoadingScreenStyle {
                 m.setOnVideoSizeChangedListener((p, vw2, vh2) -> {
                     vw = vw2;
                     vh = vh2;
-                    applyCrop();
+                    if (sizeListener != null) sizeListener.onVideoSize(vw2, vh2);
+                    else applyCrop();
                 });
                 m.setOnPreparedListener(p -> {
                     prepared = true;
