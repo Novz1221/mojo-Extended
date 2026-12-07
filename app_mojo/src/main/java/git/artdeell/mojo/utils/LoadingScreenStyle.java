@@ -208,7 +208,7 @@ public final class LoadingScreenStyle {
         return hasVideo(c, VIDEO_GAME) ? videoFile(c, VIDEO_GAME) : null;
     }
 
-    private static boolean copyVideo(Context c, Uri uri, File out) {
+    static boolean copyVideo(Context c, Uri uri, File out) {
         File tmp = new File(out.getParentFile(), out.getName() + ".tmp");
         try (InputStream in = c.getContentResolver().openInputStream(uri)) {
             if (in == null) return false;
@@ -237,7 +237,7 @@ public final class LoadingScreenStyle {
      * Lapisan video layar penuh (center-crop, tanpa suara, tanpa gelap-gelapan). Memakai TextureView
      * supaya urutan tumpukannya benar di atas tampilan game.
      */
-    private static final class VideoLayer extends TextureView implements TextureView.SurfaceTextureListener {
+    static final class VideoLayer extends TextureView implements TextureView.SurfaceTextureListener {
         private final File file;
         private final boolean loop;
         private final Runnable onEnd;
@@ -245,6 +245,7 @@ public final class LoadingScreenStyle {
         private Surface surface;
         private int vw, vh;
         private boolean stopped;
+        private boolean prepared;
 
         VideoLayer(Context c, File file, boolean loop, Runnable onEnd) {
             super(c);
@@ -257,7 +258,9 @@ public final class LoadingScreenStyle {
 
         @Override
         public void onSurfaceTextureAvailable(SurfaceTexture st, int w, int h) {
-            if (stopped) return;
+            // surface bisa dibuat ulang setelah app di latar belakang; mulai lagi dari awal
+            stopped = false;
+            prepared = false;
             try {
                 surface = new Surface(st);
                 MediaPlayer m = new MediaPlayer();
@@ -272,6 +275,7 @@ public final class LoadingScreenStyle {
                     applyCrop();
                 });
                 m.setOnPreparedListener(p -> {
+                    prepared = true;
                     if (!stopped) p.start();
                 });
                 m.setOnCompletionListener(p -> {
@@ -319,8 +323,25 @@ public final class LoadingScreenStyle {
         @Override
         public void onSurfaceTextureUpdated(SurfaceTexture st) { }
 
+        void pausePlayer() {
+            MediaPlayer m = mp;
+            if (m == null || !prepared) return;
+            try {
+                if (m.isPlaying()) m.pause();
+            } catch (IllegalStateException ignored) { }
+        }
+
+        void resumePlayer() {
+            MediaPlayer m = mp;
+            if (m == null || !prepared || stopped) return;
+            try {
+                if (!m.isPlaying()) m.start();
+            } catch (IllegalStateException ignored) { }
+        }
+
         void stopPlayer() {
             stopped = true;
+            prepared = false;
             MediaPlayer m = mp;
             mp = null;
             if (m != null) {

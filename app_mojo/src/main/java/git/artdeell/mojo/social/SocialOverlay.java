@@ -834,19 +834,59 @@ public class SocialOverlay {
     }
 
     /** 0 = penuh (halaman lain), 1 = kartu musik kecil, 2 = musik saat mencari lagu. */
+    private ValueAnimator sizeAnim;
+
     private void sizePanel(int mode) {
         android.util.DisplayMetrics dm = act.getResources().getDisplayMetrics();
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) panel.getLayoutParams();
+        final int targetW, targetH;
         if (mode == 0) {
-            lp.width = (int) (dm.widthPixels * 0.56f);
-            lp.height = -1;
+            targetW = (int) (dm.widthPixels * 0.56f);
+            targetH = -1;
         } else if (mode == 1) {
-            lp.width = Math.max((int) (dm.widthPixels * 0.36f), dp(250));
-            lp.height = (int) (dm.heightPixels * 0.90f);
+            targetW = Math.max((int) (dm.widthPixels * 0.36f), dp(250));
+            targetH = (int) (dm.heightPixels * 0.90f);
         } else {
-            lp.width = (int) (dm.widthPixels * 0.42f);
-            lp.height = -1;
+            targetW = (int) (dm.widthPixels * 0.42f);
+            targetH = -1;
         }
+        if (sizeAnim != null) sizeAnim.cancel();
+        // panel yang sudah tampil berubah ukuran dengan halus, bukan melompat
+        if (panel.getVisibility() == View.VISIBLE && panel.getWidth() > 0 && panel.getHeight() > 0
+                && (lp.width != targetW || lp.height != targetH)) {
+            final int w0 = panel.getWidth(), h0 = panel.getHeight();
+            View parent = (View) panel.getParent();
+            final int h1 = targetH == -1 ? (parent != null && parent.getHeight() > 0 ? parent.getHeight() : dm.heightPixels) : targetH;
+            sizeAnim = ValueAnimator.ofFloat(0f, 1f);
+            sizeAnim.setDuration(340);
+            sizeAnim.setInterpolator(new DecelerateInterpolator(2.2f));
+            sizeAnim.addUpdateListener(a -> {
+                float f = (float) a.getAnimatedValue();
+                lp.width = (int) (w0 + (targetW - w0) * f);
+                lp.height = (int) (h0 + (h1 - h0) * f);
+                panel.setLayoutParams(lp);
+            });
+            sizeAnim.addListener(new android.animation.AnimatorListenerAdapter() {
+                private boolean cancelled;
+
+                @Override
+                public void onAnimationCancel(android.animation.Animator animation) {
+                    cancelled = true;
+                }
+
+                @Override
+                public void onAnimationEnd(android.animation.Animator animation) {
+                    if (cancelled) return;
+                    lp.width = targetW;
+                    lp.height = targetH;
+                    panel.setLayoutParams(lp);
+                }
+            });
+            sizeAnim.start();
+            return;
+        }
+        lp.width = targetW;
+        lp.height = targetH;
         panel.setLayoutParams(lp);
     }
 

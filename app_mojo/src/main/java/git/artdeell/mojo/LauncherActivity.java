@@ -176,6 +176,7 @@ public class LauncherActivity extends BaseActivity {
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(ContextCompat.getColor(this, R.color.m3_bg));
         bindViews();
+        git.artdeell.mojo.utils.LauncherBackground.install(this);
         git.artdeell.mojo.utils.LoadingScreenStyle.showSplash(this);
         mRequestPermissionLauncher = this.registerForActivityResult(
                 new ActivityResultContracts.RequestPermission(),
@@ -220,12 +221,14 @@ public class LauncherActivity extends BaseActivity {
     protected void onResume() {
         super.onResume();
         ContextExecutor.setActivity(this);
+        git.artdeell.mojo.utils.LauncherBackground.resume(this);
         InstanceInstaller.postInstallCheck(this);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        git.artdeell.mojo.utils.LauncherBackground.pause(this);
         ContextExecutor.clearActivity();
     }
 
@@ -245,6 +248,7 @@ public class LauncherActivity extends BaseActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        git.artdeell.mojo.utils.LauncherBackground.release(this);
         mProgressLayout.cleanUpObservers();
         ProgressKeeper.removeTaskCountListener(mProgressLayout);
         ProgressKeeper.removeTaskCountListener(mProgressServiceKeeper);

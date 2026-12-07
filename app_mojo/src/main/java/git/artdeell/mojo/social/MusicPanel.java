@@ -1,14 +1,20 @@
 package git.artdeell.mojo.social;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
+import android.view.animation.AccelerateInterpolator;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.LinearInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -74,6 +80,15 @@ public final class MusicPanel {
         }
     };
 
+    // animasi
+    private View current;                 // layar yang sedang tampil (pemutar / cari / playlist)
+    private boolean animSearch, animPlaylist;
+    private ValueAnimator volAnim, seekAnim;
+    private boolean volShown;
+    private float volFrac;
+    private String shownTrackId;
+    private boolean lastPlaying;
+
     // volume + playlist
     private LinearLayout volumeRow;
     private SeekBar volSeek;
@@ -124,6 +139,7 @@ public final class MusicPanel {
         root.addView(playerView, new FrameLayout.LayoutParams(-1, -1));
         root.addView(searchView, new FrameLayout.LayoutParams(-1, -1));
         root.addView(playlistView, new FrameLayout.LayoutParams(-1, -1));
+        current = playerView;
 
         root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override
@@ -352,7 +368,19 @@ public final class MusicPanel {
             else ImageLoader.load(cover, thumb, 544);
         }
         coverHint.setVisibility(thumb.isEmpty() ? View.VISIBLE : View.GONE);
-        btnPlay.setImageResource(player.isPlaying() ? R.drawable.ic_music_pause : R.drawable.ic_music_play);
+        String tid = t != null ? t.id : "";
+        if (shownTrackId == null) {
+            shownTrackId = tid;
+        } else if (!tid.equals(shownTrackId)) {
+            shownTrackId = tid;
+            animateTrackChange();
+        }
+        boolean nowPlaying = player.isPlaying();
+        if (nowPlaying != lastPlaying) {
+            lastPlaying = nowPlaying;
+            pop(btnPlay);
+        }
+        btnPlay.setImageResource(nowPlaying ? R.drawable.ic_music_pause : R.drawable.ic_music_play);
         btnPlay.setAlpha(player.isLoading() ? 0.5f : 1f);
         boolean rep = player.isRepeat();
         btnRepeat.setBackground(circleBg(rep ? C_BLUE : C_BTN));
@@ -413,13 +441,150 @@ public final class MusicPanel {
     }
 
     private void toggleVolume() {
-        boolean show = volumeRow.getVisibility() != View.VISIBLE;
-        if (show) {
+        volShown = !volShown;
+        if (volShown) {
             int pct = Math.round(player.getVolume() * 100);
             volSeek.setProgress(pct);
             volText.setText(pct + "%");
         }
-        volumeRow.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (volAnim != null) volAnim.cancel();
+        final LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) volumeRow.getLayoutParams();
+        View parent = (View) volumeRow.getParent();
+        volumeRow.setVisibility(View.VISIBLE);
+        volumeRow.measure(View.MeasureSpec.makeMeasureSpec(Math.max(1, parent.getWidth()), View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        final int full = volumeRow.getMeasuredHeight();
+        final int topMargin = dp(8);
+        volAnim = ValueAnimator.ofFloat(volFrac, volShown ? 1f : 0f);
+        volAnim.setDuration(volShown ? 300 : 220);
+        volAnim.setInterpolator(volShown ? new DecelerateInterpolator(2.2f) : new AccelerateInterpolator(1.3f));
+        volAnim.addUpdateListener(a -> {
+            volFrac = (float) a.getAnimatedValue();
+            lp.height = (int) (full * volFrac);
+            lp.topMargin = (int) (topMargin * volFrac);
+            volumeRow.setAlpha(volFrac);
+            volumeRow.setLayoutParams(lp);
+        });
+        volAnim.addListener(new android.animation.AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override
+            public void onAnimationCancel(android.animation.Animator animation) {
+                cancelled = true;
+            }
+
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                if (cancelled) return;
+                if (volShown) {
+                    lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                    volumeRow.setLayoutParams(lp);
+                } else {
+                    volumeRow.setVisibility(View.GONE);
+                }
+            }
+        });
+        volAnim.start();
+    }
+
+    // ------------------------------------------------------------------ animasi
+
+    /** Pindah layar dengan geser + pudar (maju = masuk dari kanan, mundur = masuk dari kiri). */
+    private void switchTo(View to, boolean forward) {
+        final View from = current;
+        if (from == to || to == null) return;
+        from.animate().cancel();
+        to.animate().cancel();
+        float d = dp(30) * (forward ? 1 : -1);
+        to.setVisibility(View.VISIBLE);
+        to.setAlpha(0f);
+        to.setTranslationX(d);
+        to.animate().alpha(1f).translationX(0f).setDuration(320)
+                .setInterpolator(new DecelerateInterpolator(2.4f)).start();
+        from.animate().alpha(0f).translationX(-d * 0.6f).setDuration(210)
+                .setInterpolator(new AccelerateInterpolator(1.4f))
+                .withEndAction(() -> {
+                    if (current != from) from.setVisibility(View.GONE);
+                    from.setAlpha(1f);
+                    from.setTranslationX(0f);
+                }).start();
+        current = to;
+    }
+
+    /** Baris-baris daftar masuk bergantian (naik sedikit sambil memudar). */
+    private void staggerIn(ViewGroup g) {
+        int n = Math.min(g.getChildCount(), 12);
+        for (int i = 0; i < n; i++) {
+            View c = g.getChildAt(i);
+            c.setAlpha(0f);
+            c.setTranslationY(dp(16));
+            c.animate().alpha(1f).translationY(0f).setStartDelay(40L + i * 32L).setDuration(320)
+                    .setInterpolator(new DecelerateInterpolator(2.2f)).start();
+        }
+    }
+
+    /** Efek tekan: mengecil saat disentuh, kembali melenting saat dilepas. */
+    private void pressFx(View v, float pressed) {
+        v.setOnTouchListener((view, ev) -> {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    view.animate().cancel();
+                    view.animate().scaleX(pressed).scaleY(pressed).setDuration(90)
+                            .setInterpolator(new DecelerateInterpolator()).start();
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    view.animate().cancel();
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(280)
+                            .setInterpolator(new OvershootInterpolator(2.6f)).start();
+                    break;
+                default:
+                    break;
+            }
+            return false; // klik tetap berjalan
+        });
+    }
+
+    private void pop(View v) {
+        v.animate().cancel();
+        v.setScaleX(0.78f);
+        v.setScaleY(0.78f);
+        v.animate().scaleX(1f).scaleY(1f).setDuration(300)
+                .setInterpolator(new OvershootInterpolator(2.4f)).start();
+    }
+
+    /** Ganti lagu: judul/artis naik sambil memudar masuk, sampul mengendap dari sedikit membesar. */
+    private void animateTrackChange() {
+        View[] texts = {title, artist};
+        for (int i = 0; i < texts.length; i++) {
+            View v = texts[i];
+            v.animate().cancel();
+            v.setAlpha(0f);
+            v.setTranslationY(dp(10));
+            v.animate().alpha(1f).translationY(0f).setStartDelay(i * 60L).setDuration(340)
+                    .setInterpolator(new DecelerateInterpolator(2.2f)).start();
+        }
+        cover.animate().cancel();
+        cover.setAlpha(0.3f);
+        cover.setScaleX(1.08f);
+        cover.setScaleY(1.08f);
+        cover.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(560)
+                .setInterpolator(new DecelerateInterpolator(2f)).start();
+    }
+
+    /** Geser waktu bergerak halus antar pembaruan. */
+    private void setSeekSmooth(int target, boolean smooth) {
+        if (seekAnim != null) seekAnim.cancel();
+        int cur = seek.getProgress();
+        if (!smooth || Math.abs(target - cur) > 60 || target == cur) {
+            seek.setProgress(target);
+            return;
+        }
+        seekAnim = ValueAnimator.ofInt(cur, target);
+        seekAnim.setDuration(260);
+        seekAnim.setInterpolator(new LinearInterpolator());
+        seekAnim.addUpdateListener(a -> seek.setProgress((int) a.getAnimatedValue()));
+        seekAnim.start();
     }
 
     // ------------------------------------------------------------------ playlist
@@ -463,29 +628,31 @@ public final class MusicPanel {
     }
 
     private void showPlaylist() {
-        playerView.setVisibility(View.GONE);
-        searchView.setVisibility(View.GONE);
-        playlistView.setVisibility(View.VISIBLE);
-        if (onExpand != null) onExpand.expand(true);
+        animPlaylist = true;
         renderPlaylist();
+        switchTo(playlistView, true);
+        if (onExpand != null) onExpand.expand(true);
     }
 
     private void hidePlaylist() {
-        playlistView.setVisibility(View.GONE);
-        playerView.setVisibility(View.VISIBLE);
+        switchTo(playerView, false);
         if (onExpand != null) onExpand.expand(false);
     }
 
     private void renderPlaylist() {
         plBody.removeAllViews();
+        boolean anim = animPlaylist;
+        animPlaylist = false;
         List<MusicTrack> items = playlist.list();
         if (items.isEmpty()) {
             plBody.addView(note("Playlist masih kosong. Tambahkan lagu lewat tombol + di hasil pencarian, "
                     + "atau ketuk \"+ LAGU INI\" untuk lagu yang sedang diputar.", C_SUB));
+            if (anim) staggerIn(plBody);
             return;
         }
         MusicTrack now = player.current();
         for (int i = 0; i < items.size(); i++) plBody.addView(songRow(items, i, now, true));
+        if (anim) staggerIn(plBody);
     }
 
     // ------------------------------------------------------------------ lirik
@@ -538,7 +705,7 @@ public final class MusicPanel {
         int pos = player.positionMs();
         boolean ok = total > 0 && pos >= 0 && !player.isLoading();
         seek.setEnabled(ok);
-        seek.setProgress(ok ? (int) Math.min(1000, pos * 1000L / total) : 0);
+        setSeekSmooth(ok ? (int) Math.min(1000, pos * 1000L / total) : 0, ok && player.isPlaying());
         timeNow.setText(fmt(ok ? pos : 0));
         timeTotal.setText(fmt(total));
     }
@@ -610,15 +777,14 @@ public final class MusicPanel {
     }
 
     private void showSearch() {
-        playerView.setVisibility(View.GONE);
-        searchView.setVisibility(View.VISIBLE);
-        if (onExpand != null) onExpand.expand(true);
+        animSearch = true;
         renderSearch();
+        switchTo(searchView, true);
+        if (onExpand != null) onExpand.expand(true);
     }
 
     private void hideSearch() {
-        searchView.setVisibility(View.GONE);
-        playerView.setVisibility(View.VISIBLE);
+        switchTo(playerView, false);
         if (onExpand != null) onExpand.expand(false);
     }
 
@@ -652,6 +818,7 @@ public final class MusicPanel {
             root.post(() -> {
                 if (gen != searchGen || !root.isAttachedToWindow()) return;
                 results = fr;
+                animSearch = true; // hasil baru masuk dengan animasi
                 status = fe != null ? fe : (fr == null || fr.isEmpty() ? "Tidak ada hasil untuk \"" + q + "\"" : null);
                 statusError = fe != null;
                 renderSearch();
@@ -663,17 +830,22 @@ public final class MusicPanel {
         bar.setText(query.isEmpty() ? "Ketuk untuk mencari lagu…" : query);
         bar.setTextColor(query.isEmpty() ? C_SUB : C_TEXT);
         listBody.removeAllViews();
+        boolean anim = animSearch;
+        animSearch = false;
         if (status != null) {
             listBody.addView(note(status, statusError ? C_ERROR : C_SUB));
+            if (anim) staggerIn(listBody);
             return;
         }
         if (results != null && !results.isEmpty()) {
             MusicTrack now = player.current();
             for (int i = 0; i < results.size(); i++) listBody.addView(songRow(results, i, now, false));
             listScroll.scrollTo(0, 0);
+            if (anim) staggerIn(listBody);
             return;
         }
         renderHistory();
+        if (anim) staggerIn(listBody);
     }
 
     private void renderHistory() {
@@ -737,6 +909,7 @@ public final class MusicPanel {
         boolean playing = now != null && now.id.equals(t.id);
         row.setBackground(bg(playing ? C_PLAYING : C_ROW, 12));
         row.setClickable(true);
+        pressFx(row, 0.975f);
         row.setOnClickListener(v -> {
             player.playQueue(list, i);
             if (inPlaylist) hidePlaylist(); else hideSearch();
@@ -824,6 +997,7 @@ public final class MusicPanel {
         b.setBackground(circleBg(bgColor));
         b.setClickable(true);
         b.setOnClickListener(click);
+        pressFx(b, 0.86f);
         return b;
     }
 
@@ -843,6 +1017,7 @@ public final class MusicPanel {
         t.setPadding(dp(12), dp(6), dp(12), dp(6));
         t.setBackground(bg(C_CHIP, 14));
         t.setClickable(true);
+        pressFx(t, 0.92f);
         return t;
     }
 

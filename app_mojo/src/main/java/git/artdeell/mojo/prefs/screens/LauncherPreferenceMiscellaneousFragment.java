@@ -48,6 +48,9 @@ public class LauncherPreferenceMiscellaneousFragment extends LauncherPreferenceF
 
     // seluruh menu Layar loading ada di LoadingScreenStyle.java
     private final LoadingScreenStyle.PrefsController mLoading = new LoadingScreenStyle.PrefsController(this);
+    // video latar launcher + blur kaca ada di LauncherBackground.java
+    private final git.artdeell.mojo.utils.LauncherBackground.PrefsController mLauncherBg =
+            new git.artdeell.mojo.utils.LauncherBackground.PrefsController(this);
 
     @Override
     public void onCreatePreferences(Bundle b, String str) {
@@ -63,6 +66,7 @@ public class LauncherPreferenceMiscellaneousFragment extends LauncherPreferenceF
         setupMicrophoneRequestPreference();
         setupLyricsAccessPreference();
         mLoading.attach(getPreferenceScreen());
+        mLauncherBg.attach(getPreferenceScreen());
         updateVisibility();
     }
 
@@ -70,6 +74,7 @@ public class LauncherPreferenceMiscellaneousFragment extends LauncherPreferenceF
         requirePreference("microphoneAccessRequest").setVisible(!getLauncherActivity().checkForPermissionRationale(33, Manifest.permission.RECORD_AUDIO));
         requirePreference("clearMetadataCache").setVisible(new File(Tools.DIR_CACHE, "string_cache").exists());
         mLoading.refresh();
+        mLauncherBg.refresh();
     }
 
     @Override
