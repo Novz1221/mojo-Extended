@@ -17,6 +17,7 @@ import android.graphics.Shader;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -52,6 +53,7 @@ import java.util.WeakHashMap;
 import git.artdeell.mojo.MojoApplication;
 import git.artdeell.mojo.R;
 import git.artdeell.mojo.Tools;
+import git.artdeell.mojo.fragments.MainMenuFragment;
 
 /**
  * Video latar untuk menu launcher + panel kaca buram ("frosted glass") seperti OS modern.
@@ -107,11 +109,14 @@ public final class LauncherBackground {
         final boolean glass;
         final int baseColor;
         final Backdrop backdrop;
+        /** Layar selain menu utama: seluruh latarnya jadi kaca buram penuh (tidak ada celah video tajam). */
+        final boolean fullBlur;
 
-        Env(boolean glass, int baseColor, Backdrop backdrop) {
+        Env(boolean glass, int baseColor, Backdrop backdrop, boolean fullBlur) {
             this.glass = glass;
             this.baseColor = baseColor;
             this.backdrop = backdrop;
+            this.fullBlur = fullBlur;
         }
     }
 
@@ -158,14 +163,17 @@ public final class LauncherBackground {
         }
         refreshLive(act);
 
-        final Env env = new Env(glass, baseColor, backdrop);
-        for (int i = 2; i < root.getChildCount(); i++) process(root.getChildAt(i), env);
+        final Backdrop fb = backdrop;
+        final Env homeEnv = new Env(glass, baseColor, fb, false);
+        final Env pageEnv = new Env(glass, baseColor, fb, true);
+        for (int i = 2; i < root.getChildCount(); i++) process(root.getChildAt(i), homeEnv, false);
         act.getSupportFragmentManager().registerFragmentLifecycleCallbacks(
                 new FragmentManager.FragmentLifecycleCallbacks() {
                     @Override
                     public void onFragmentViewCreated(@NonNull FragmentManager fm, @NonNull Fragment f,
                                                       @NonNull View v, android.os.Bundle savedInstanceState) {
-                        process(v, env);
+                        // menu utama: video tajam di celah; layar lain: latar penuh dikaburkan
+                        process(v, f instanceof MainMenuFragment ? homeEnv : pageEnv, false);
                     }
                 }, true);
     }
@@ -404,6 +412,14 @@ public final class LauncherBackground {
         }
     }
 
+    private static boolean glassInside(@Nullable Drawable d) {
+        if (d instanceof RippleDrawable) {
+            RippleDrawable rd = (RippleDrawable) d;
+            for (int i = 0; i < rd.getNumberOfLayers(); i++) if (rd.getDrawable(i) instanceof GlassDrawable) return true;
+        }
+        return false;
+    }
+
     private static final Map<RecyclerView, Boolean> sWatched = new WeakHashMap<>();
 
     private static int withAlpha(int color, int alpha) {
@@ -411,18 +427,20 @@ public final class LauncherBackground {
     }
 
     /** Latar polos jadi transparan; di mode kaca, kartu jadi panel kaca buram. */
-    private static void process(View v, Env env) {
+    private static void process(View v, Env env, boolean insideBase) {
+        boolean childInside = insideBase;
         try {
-            applyBackground(v, env);
+            childInside = applyBackground(v, env, insideBase) || insideBase;
         } catch (RuntimeException ignored) { }
         if (v instanceof RecyclerView) {
             RecyclerView rv = (RecyclerView) v;
+            final boolean inside = childInside;
             synchronized (sWatched) {
                 if (sWatched.put(rv, true) == null) {
                     rv.addOnChildAttachStateChangeListener(new RecyclerView.OnChildAttachStateChangeListener() {
                         @Override
                         public void onChildViewAttachedToWindow(@NonNull View view) {
-                            process(view, env);
+                            process(view, env, inside);
                         }
 
                         @Override
@@ -433,29 +451,47 @@ public final class LauncherBackground {
         }
         if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
-            for (int i = 0; i < g.getChildCount(); i++) process(g.getChildAt(i), env);
+            for (int i = 0; i < g.getChildCount(); i++) process(g.getChildAt(i), env, childInside);
         }
     }
 
-    private static void applyBackground(View v, Env env) {
+    /** @return true kalau view ini menjadi latar kaca penuh (anak-anaknya tidak perlu latar dasar lagi). */
+    private static boolean applyBackground(View v, Env env, boolean insideBase) {
         Drawable bg = v.getBackground();
-        if (bg instanceof GlassDrawable) return;
+        if (bg instanceof GlassDrawable || glassInside(bg)) return false;
         if (bg instanceof ColorDrawable) {
             int c = ((ColorDrawable) bg).getColor();
-            if (Color.alpha(c) != 255) return;
-            if (c == env.baseColor) {
-                v.setBackgroundColor(Color.TRANSPARENT); // latar dasar: biarkan video terlihat
-            } else if (env.glass && env.backdrop != null) {
+            if (Color.alpha(c) != 255) return false;
+            if (c == env.baseColor) return baseBackground(v, env, c, insideBase);
+            if (env.glass && env.backdrop != null) {
                 v.setBackgroundColor(withAlpha(c, TINT_ALPHA));
-                glassWhenLaidOut(v, env, withAlpha(c, TINT_ALPHA), new float[8], false);
+                glassWhenLaidOut(v, env, withAlpha(c, TINT_ALPHA), new float[8], false, null);
             }
-            return;
+            return false;
         }
-        if (!env.glass || env.backdrop == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return;
-        if (!(bg instanceof GradientDrawable)) return;
-        GradientDrawable gd = (GradientDrawable) bg.mutate();
+        if (!env.glass || env.backdrop == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false;
+
+        // kartu berefek ripple (RippleDrawable): isi di lapisan pertama, bentuk sentuhan di lapisan "mask"
+        Drawable mask = null;
+        GradientDrawable gd = null;
+        boolean ripple = false;
+        if (bg instanceof RippleDrawable) {
+            RippleDrawable rd = (RippleDrawable) bg;
+            for (int i = 0; i < rd.getNumberOfLayers(); i++) {
+                Drawable d = rd.getDrawable(i);
+                if (rd.getId(i) == android.R.id.mask) mask = d;
+                else if (gd == null && d instanceof GradientDrawable) gd = (GradientDrawable) d;
+            }
+            if (gd == null) return false;
+            ripple = true;
+        } else if (bg instanceof GradientDrawable) {
+            gd = (GradientDrawable) bg;
+        } else {
+            return false;
+        }
+        gd = (GradientDrawable) gd.mutate();
         ColorStateList cs = gd.getColor();
-        if (cs == null || Color.alpha(cs.getDefaultColor()) != 255) return;
+        if (cs == null || Color.alpha(cs.getDefaultColor()) != 255) return false;
         int tint = withAlpha(cs.getDefaultColor(), TINT_ALPHA);
         gd.setColor(tint);
         float[] radii = gd.getCornerRadii();
@@ -466,18 +502,37 @@ public final class LauncherBackground {
             java.util.Arrays.fill(radii, r);
             uniformZero = r <= 0f;
         }
-        glassWhenLaidOut(v, env, tint, radii, uniformZero);
+        glassWhenLaidOut(v, env, tint, radii, uniformZero, ripple ? (mask != null ? mask : new ColorDrawable(Color.WHITE)) : null);
+        return false;
+    }
+
+    /** Latar dasar layar (m3_bg): menu utama = transparan; layar lain = kaca buram penuh. */
+    private static boolean baseBackground(View v, Env env, int c, boolean insideBase) {
+        if (env.fullBlur && env.glass && env.backdrop != null && !insideBase) {
+            int tint = withAlpha(c, 0x73);
+            v.setBackgroundColor(tint);
+            glassWhenLaidOut(v, env, tint, new float[8], false, null);
+            return true;
+        }
+        v.setBackgroundColor(Color.TRANSPARENT);
+        return false;
     }
 
     /** Ganti latar dengan GlassDrawable setelah ukuran view diketahui; tombol bulat/kecil dilewati. */
-    private static void glassWhenLaidOut(View v, Env env, int tint, float[] radii, boolean maybeRound) {
+    private static void glassWhenLaidOut(View v, Env env, int tint, float[] radii, boolean maybeRound, @Nullable Drawable rippleMask) {
         final Runnable apply = () -> {
             int w = v.getWidth(), h = v.getHeight();
             float d = v.getResources().getDisplayMetrics().density;
             if (w < 40 * d || h < 40 * d) return;
             if (maybeRound && Math.abs(w - h) <= 2) return;
-            if (v.getBackground() instanceof GlassDrawable) return;
-            v.setBackground(new GlassDrawable(v, env.backdrop, tint, radii));
+            if (v.getBackground() instanceof GlassDrawable || glassInside(v.getBackground())) return;
+            GlassDrawable glass = new GlassDrawable(v, env.backdrop, tint, radii);
+            if (rippleMask != null) {
+                // pertahankan efek ripple sentuhan, hanya isinya yang diganti jadi kaca
+                v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), glass, rippleMask));
+            } else {
+                v.setBackground(glass);
+            }
             env.backdrop.register(v);
         };
         if (v.getWidth() > 0) {
