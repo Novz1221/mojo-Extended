@@ -237,6 +237,11 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
         } catch (Throwable t) {
             mSocial = null;
         }
+        // blur UI dalam game (opsional di Settings - Misc): bar sosial/panel dan menu samping jadi kaca buram
+        git.artdeell.mojo.utils.LauncherBackground.installGame(this,
+                () -> launcherGLView != null ? launcherGLView.getRenderView() : null,
+                () -> mSocial != null ? mSocial.getRootView() : null,
+                () -> navDrawer);
         // jembatan WebView untuk mod Web Screens (halaman web di dalam game); mati di mode Superlite
         if (!lite) {
             try {
@@ -412,10 +417,12 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
         if (mLyrics != null) mLyrics.onResume();
         if(PREF_ENABLE_GYRO) mGyroControl.enable();
         PLATFORM.setHovered(true);
+        git.artdeell.mojo.utils.LauncherBackground.resumeGame();
     }
 
     @Override
     protected void onPause() {
+        git.artdeell.mojo.utils.LauncherBackground.pauseGame();
         ContextExecutor.clearActivity();
         mGyroControl.disable();
         // Avoid going through the JNI each time.
@@ -446,6 +453,7 @@ public class GameActivity extends BaseActivity implements ControlButtonMenuListe
         try {
             git.artdeell.mojo.webbridge.WebBridgeServer.clearActivity(this);
         } catch (Throwable ignored) { }
+        git.artdeell.mojo.utils.LauncherBackground.releaseGame();
         if (mSocial != null) mSocial.destroy();
         if (mLyrics != null) mLyrics.destroy();
         ScreenRecorder.stopNow();

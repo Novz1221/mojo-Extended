@@ -411,6 +411,11 @@ public class SocialOverlay {
         else toast("Izin mikrofon ditolak, voice chat butuh mikrofon");
     }
 
+    /** Akar seluruh UI sosial (bar, panel, halaman), dipakai untuk efek kaca buram. */
+    public View getRootView() {
+        return root;
+    }
+
     public void destroy() {
         h.removeCallbacksAndMessages(null);
         recTicking = false;

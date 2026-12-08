@@ -22,6 +22,9 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.PixelCopy;
+import android.view.SurfaceView;
+import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -69,13 +72,22 @@ public final class LauncherBackground {
     public static final String KEY_BLUR = "launcherBlur";
     public static final String KEY_BLUR_RADIUS = "launcherBlurRadius";
     public static final String KEY_DIM = "launcherDim";
+    public static final String KEY_GAME_BLUR = "gameBlur";
 
     private static final String FILE = "launcher_bg.mp4";
     private static final String TAG_LAYER = "mojo_launcher_bg_video";
     private static final String TAG_DIM = "mojo_launcher_bg_dim";
-    private static final int TINT_ALPHA = 0x59;
+    private static final int TINT_ALPHA_DARK = 0x99;   // panel gelap: ~60% supaya teks terbaca
+    private static final int TINT_ALPHA_LIGHT = 0xD8;  // panel terang (tombol utama): hampir padat
+    private static final int PAGE_TINT_ALPHA = 0x8C;
 
     private static Backdrop sBackdrop;
+    private static Backdrop sGameBackdrop;
+
+    /** Pemberi view (dipanggil belakangan karena view bisa baru dibuat setelah install). */
+    public interface ViewSource {
+        View get();
+    }
 
     private LauncherBackground() { }
 
@@ -157,7 +169,7 @@ public final class LauncherBackground {
 
         Backdrop backdrop = null;
         if (glass) {
-            backdrop = new Backdrop(layer);
+            backdrop = new Backdrop(() -> layer, 160, 66, false);
             sBackdrop = backdrop;
             backdrop.start();
         }
@@ -166,6 +178,9 @@ public final class LauncherBackground {
         final Backdrop fb = backdrop;
         final Env homeEnv = new Env(glass, baseColor, fb, false);
         final Env pageEnv = new Env(glass, baseColor, fb, true);
+        // bar atas (kembali / beranda / judul) selalu kaca buram penuh di layar selain menu utama
+        View bar = act.findViewById(R.id.activity_bar);
+        if (bar != null) process(bar, pageEnv, false);
         for (int i = 2; i < root.getChildCount(); i++) process(root.getChildAt(i), homeEnv, false);
         act.getSupportFragmentManager().registerFragmentLifecycleCallbacks(
                 new FragmentManager.FragmentLifecycleCallbacks() {
@@ -203,7 +218,7 @@ public final class LauncherBackground {
         Backdrop b = sBackdrop;
         if (b != null) {
             b.dimAlpha = dimAlpha;
-            b.radius = Math.max(1, Math.round(p.getInt(KEY_BLUR_RADIUS, 25) / 6f));
+            b.radius = Math.max(1, Math.round(p.getInt(KEY_BLUR_RADIUS, 25) / 8f));
         }
     }
 
@@ -234,26 +249,97 @@ public final class LauncherBackground {
         }
     }
 
+    // ------------------------------------------------------------------ blur UI di dalam game
+
+    public static boolean isGameBlurOn(Context c) {
+        return prefs(c).getBoolean(KEY_GAME_BLUR, true) && blurSupported();
+    }
+
+    /**
+     * Panggil di GameActivity setelah UI dibuat. [source] = view tempat game digambar (untuk foto buram),
+     * [roots] = akar UI yang dijadikan kaca (bar sosial, panel, menu samping). Tombol kontrol game tidak disentuh.
+     * Panel yang dibuat/dibangun ulang belakangan ikut diproses lewat pemindaian ringan setelah layout berubah.
+     */
+    public static void installGame(Activity act, ViewSource source, ViewSource... roots) {
+        if (!isGameBlurOn(act)) return;
+        final Backdrop bd = new Backdrop(source, 128, 100, true);
+        bd.radius = Math.max(1, Math.round(prefs(act).getInt(KEY_BLUR_RADIUS, 25) / 8f));
+        sGameBackdrop = bd;
+        bd.start();
+        final Env env = new Env(true, 0, bd, false);
+        final Handler h = new Handler(Looper.getMainLooper());
+        final Runnable pass = () -> {
+            for (ViewSource r : roots) {
+                View v = r.get();
+                if (v != null) process(v, env, false);
+            }
+        };
+        final boolean[] scheduled = {false};
+        act.getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            if (scheduled[0]) return;
+            scheduled[0] = true;
+            h.postDelayed(() -> {
+                scheduled[0] = false;
+                pass.run();
+            }, 120);
+        });
+        h.post(pass);
+    }
+
+    public static void pauseGame() {
+        if (sGameBackdrop != null) sGameBackdrop.stop();
+    }
+
+    public static void resumeGame() {
+        if (sGameBackdrop != null) sGameBackdrop.start();
+    }
+
+    public static void releaseGame() {
+        if (sGameBackdrop != null) {
+            sGameBackdrop.stop();
+            sGameBackdrop = null;
+        }
+    }
+
     // ------------------------------------------------------------------ foto buram video
 
     /**
-     * Foto kecil video yang dikaburkan, diperbarui ~15x/detik. Isinya seluruh area view video, jadi
-     * bagian untuk satu panel dihitung dari posisi panel terhadap view video.
+     * Foto kecil dari sebuah view (video latar, atau layar game) yang dikaburkan dan diperbarui berkala.
+     * Isinya seluruh area view sumber, jadi bagian untuk satu panel dihitung dari posisi panel terhadap
+     * view sumber. Diambil 2x lebih besar lalu dirata-ratakan (anti-aliasing) sebelum diburamkan 3 putaran,
+     * supaya hasilnya halus, tidak bergaris atau kotak-kotak.
      */
     private static final class Backdrop {
-        final LoadingScreenStyle.VideoLayer layer;
+        final ViewSource provider;
+        final int baseW;
+        final int periodMs;
+        final boolean gateVisible;
         final Handler handler = new Handler(Looper.getMainLooper());
         final List<WeakReference<View>> clients = new ArrayList<>();
+        volatile View sourceView;
         volatile Bitmap bmp;
         volatile boolean ready;
         volatile int radius = 4;
         volatile int dimAlpha;
-        private int[] px;
-        private boolean running;
+        private Bitmap cap;
+        private int[] px, cpx, tmp;
+        private boolean running, pending;
         private final Runnable tick = this::tick;
 
-        Backdrop(LoadingScreenStyle.VideoLayer layer) {
-            this.layer = layer;
+        Backdrop(ViewSource provider, int baseW, int periodMs, boolean gateVisible) {
+            this.provider = provider;
+            this.baseW = baseW;
+            this.periodMs = periodMs;
+            this.gateVisible = gateVisible;
+        }
+
+        View source() {
+            View v = sourceView;
+            if (v == null) {
+                v = provider.get();
+                sourceView = v;
+            }
+            return v;
         }
 
         void start() {
@@ -271,46 +357,82 @@ public final class LauncherBackground {
             clients.add(new WeakReference<>(v));
         }
 
-        private void tick() {
-            if (!running) return;
-            try {
-                int lw = layer.getWidth(), lh = layer.getHeight();
-                if (lw > 0 && lh > 0 && layer.isAvailable()) {
-                    int bw = 160, bh = Math.max(16, Math.round(160f * lh / lw));
-                    Bitmap b = bmp;
-                    if (b == null || b.getHeight() != bh) {
-                        b = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
-                        px = new int[bw * bh];
-                        bmp = b;
-                        ready = false;
-                    }
-                    layer.getBitmap(b);
-                    blur(b, px, radius);
-                    ready = true;
-                    invalidateClients();
-                }
-            } catch (Throwable ignored) { }
-            handler.postDelayed(tick, 66);
+        private boolean anyClientShown() {
+            for (int i = clients.size() - 1; i >= 0; i--) {
+                View v = clients.get(i).get();
+                if (v == null) clients.remove(i);
+                else if (v.isShown()) return true;
+            }
+            return false;
         }
 
-        private void invalidateClients() {
+        private void tick() {
+            if (!running) return;
+            long next = periodMs;
+            try {
+                View src = source();
+                if (src != null && src.getWidth() > 0 && src.getHeight() > 0) {
+                    if (gateVisible && !anyClientShown()) {
+                        next = 250; // tidak ada panel yang terlihat: tidak perlu memotret layar
+                    } else {
+                        capture(src);
+                    }
+                }
+            } catch (Throwable ignored) { }
+            handler.postDelayed(tick, next);
+        }
+
+        private void capture(View src) {
+            int bw = baseW, bh = Math.max(16, Math.round((float) bw * src.getHeight() / src.getWidth()));
+            if (bmp == null || bmp.getWidth() != bw || bmp.getHeight() != bh) {
+                bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+                cap = Bitmap.createBitmap(bw * 2, bh * 2, Bitmap.Config.ARGB_8888);
+                px = new int[bw * bh];
+                cpx = new int[bw * bh * 4];
+                tmp = new int[Math.max(bw, bh)];
+                ready = false;
+            }
+            if (src instanceof TextureView) {
+                if (!((TextureView) src).isAvailable()) return;
+                ((TextureView) src).getBitmap(cap);
+                finish(bw, bh);
+            } else if (src instanceof SurfaceView && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                if (pending) return;
+                pending = true;
+                final Bitmap target = cap;
+                PixelCopy.request((SurfaceView) src, target, result -> {
+                    pending = false;
+                    if (result == PixelCopy.SUCCESS && target == cap && running) finish(bw, bh);
+                }, handler);
+            }
+        }
+
+        /** Rata-ratakan 2x2 → ukuran dasar, lalu buramkan dan umumkan ke panel. */
+        private void finish(int bw, int bh) {
+            int cw = bw * 2;
+            cap.getPixels(cpx, 0, cw, 0, 0, cw, bh * 2);
+            for (int y = 0; y < bh; y++) {
+                for (int x = 0; x < bw; x++) {
+                    int i0 = (y * 2) * cw + x * 2;
+                    int a = cpx[i0], b = cpx[i0 + 1], c = cpx[i0 + cw], d = cpx[i0 + cw + 1];
+                    int r = (((a >> 16) & 0xFF) + ((b >> 16) & 0xFF) + ((c >> 16) & 0xFF) + ((d >> 16) & 0xFF)) >> 2;
+                    int g = (((a >> 8) & 0xFF) + ((b >> 8) & 0xFF) + ((c >> 8) & 0xFF) + ((d >> 8) & 0xFF)) >> 2;
+                    int bl = ((a & 0xFF) + (b & 0xFF) + (c & 0xFF) + (d & 0xFF)) >> 2;
+                    px[y * bw + x] = 0xFF000000 | (r << 16) | (g << 8) | bl;
+                }
+            }
+            int r = Math.max(1, radius);
+            for (int pass = 0; pass < 3; pass++) {
+                for (int y = 0; y < bh; y++) box(px, y * bw, 1, bw, r, tmp);
+                for (int x = 0; x < bw; x++) box(px, x, bw, bh, r, tmp);
+            }
+            bmp.setPixels(px, 0, bw, 0, 0, bw, bh);
+            ready = true;
             for (int i = clients.size() - 1; i >= 0; i--) {
                 View v = clients.get(i).get();
                 if (v == null) clients.remove(i);
                 else if (v.isShown()) v.invalidate();
             }
-        }
-
-        /** Box blur 2 putaran (mendekati gaussian) langsung pada piksel foto kecil. */
-        private static void blur(Bitmap b, int[] px, int r) {
-            int w = b.getWidth(), h = b.getHeight();
-            b.getPixels(px, 0, w, 0, 0, w, h);
-            int[] tmp = new int[Math.max(w, h)];
-            for (int pass = 0; pass < 2; pass++) {
-                for (int y = 0; y < h; y++) box(px, y * w, 1, w, r, tmp);
-                for (int x = 0; x < w; x++) box(px, x, w, h, r, tmp);
-            }
-            b.setPixels(px, 0, w, 0, 0, w, h);
         }
 
         private static void box(int[] px, int start, int step, int n, int r, int[] tmp) {
@@ -376,8 +498,8 @@ public final class LauncherBackground {
             c.save();
             c.clipPath(path);
             Bitmap bmp = bd.bmp;
-            View layer = bd.layer;
-            if (bd.ready && bmp != null && layer.getWidth() > 0 && layer.getHeight() > 0) {
+            View layer = bd.source();
+            if (bd.ready && bmp != null && layer != null && layer.getWidth() > 0 && layer.getHeight() > 0) {
                 view.getLocationOnScreen(la);
                 layer.getLocationOnScreen(lb);
                 float sx = (float) bmp.getWidth() / layer.getWidth();
@@ -422,6 +544,12 @@ public final class LauncherBackground {
 
     private static final Map<RecyclerView, Boolean> sWatched = new WeakHashMap<>();
 
+    /** Panel gelap dibuat ~60% transparan; panel terang (mis. tombol utama) hampir padat agar teks gelap terbaca. */
+    private static int tintAlphaFor(int color) {
+        double lum = (0.299 * Color.red(color) + 0.587 * Color.green(color) + 0.114 * Color.blue(color)) / 255.0;
+        return lum > 0.5 ? TINT_ALPHA_LIGHT : TINT_ALPHA_DARK;
+    }
+
     private static int withAlpha(int color, int alpha) {
         return (color & 0x00FFFFFF) | (alpha << 24);
     }
@@ -464,8 +592,9 @@ public final class LauncherBackground {
             if (Color.alpha(c) != 255) return false;
             if (c == env.baseColor) return baseBackground(v, env, c, insideBase);
             if (env.glass && env.backdrop != null) {
-                v.setBackgroundColor(withAlpha(c, TINT_ALPHA));
-                glassWhenLaidOut(v, env, withAlpha(c, TINT_ALPHA), new float[8], false, null);
+                int t = withAlpha(c, tintAlphaFor(c));
+                v.setBackgroundColor(t);
+                glassWhenLaidOut(v, env, t, new float[8], false, null);
             }
             return false;
         }
@@ -492,7 +621,7 @@ public final class LauncherBackground {
         gd = (GradientDrawable) gd.mutate();
         ColorStateList cs = gd.getColor();
         if (cs == null || Color.alpha(cs.getDefaultColor()) != 255) return false;
-        int tint = withAlpha(cs.getDefaultColor(), TINT_ALPHA);
+        int tint = withAlpha(cs.getDefaultColor(), tintAlphaFor(cs.getDefaultColor()));
         gd.setColor(tint);
         float[] radii = gd.getCornerRadii();
         boolean uniformZero = false;
@@ -509,7 +638,7 @@ public final class LauncherBackground {
     /** Latar dasar layar (m3_bg): menu utama = transparan; layar lain = kaca buram penuh. */
     private static boolean baseBackground(View v, Env env, int c, boolean insideBase) {
         if (env.fullBlur && env.glass && env.backdrop != null && !insideBase) {
-            int tint = withAlpha(c, 0x73);
+            int tint = withAlpha(c, PAGE_TINT_ALPHA);
             v.setBackgroundColor(tint);
             glassWhenLaidOut(v, env, tint, new float[8], false, null);
             return true;
@@ -634,6 +763,21 @@ public final class LauncherBackground {
             });
             cat.addPreference(radiusPref);
 
+            SwitchPreferenceCompat gamePref = new SwitchPreferenceCompat(c);
+            gamePref.setKey(KEY_GAME_BLUR);
+            gamePref.setDefaultValue(true);
+            gamePref.setOnPreferenceChangeListener((p, v) -> {
+                // blur dalam game dipasang saat game dibuka; slider kekuatan ikut aktif/nonaktif
+                if (fragment.getView() != null) fragment.getView().post(this::refresh);
+                return true;
+            });
+            gamePref.setTitle("Blur UI dalam game");
+            gamePref.setEnabled(blurSupported());
+            gamePref.setSummary(blurSupported()
+                    ? "Bar sosial, panel musik/chat, dan menu samping di dalam game jadi kaca buram. Memotret layar game sekitar 10x per detik hanya saat panel terlihat; bisa memberatkan HP lemah."
+                    : "Perlu Android 7 atau lebih baru.");
+            cat.addPreference(gamePref);
+
             SeekBarPreference dimPref = new SeekBarPreference(c);
             dimPref.setKey(KEY_DIM);
             dimPref.setDefaultValue(35);
@@ -659,7 +803,9 @@ public final class LauncherBackground {
             clearPref.setVisible(has);
             boolean supported = blurSupported();
             blurPref.setEnabled(has && supported);
-            radiusPref.setEnabled(has && supported && prefs(c).getBoolean(KEY_BLUR, false));
+            boolean launcherBlur = has && prefs(c).getBoolean(KEY_BLUR, false);
+            boolean gameBlur = prefs(c).getBoolean(KEY_GAME_BLUR, true);
+            radiusPref.setEnabled(supported && (launcherBlur || gameBlur)); // dipakai untuk blur launcher maupun game
             blurPref.setSummary(!has ? "Hanya bisa diaktifkan setelah video latar launcher dipasang."
                     : (!supported ? "Perlu Android 7 atau lebih baru."
                     : "Panel menjadi kaca buram: video tetap jelas, panel mengaburkan bagian video di belakangnya."));
