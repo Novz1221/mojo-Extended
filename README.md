@@ -65,6 +65,11 @@ Any code change to this repository should be submitted as a pull request. The de
 - [alsoft](https://github.com/kcat/openal-soft/) (Audio output library): [GNU Library General Public License](https://github.com/kcat/openal-soft/blob/master/COPYING) and [Modified PFFFT](https://github.com/kcat/openal-soft/blob/master/LICENSE-pffft).
 - [oboe](https://github.com/google/oboe): [Apache License 2.0](https://github.com/google/oboe/blob/main/LICENSE).
 - Thanks to [Mineskin](https://mineskin.eu/) for providing Minecraft avatars.
+ [https://github.com/z-huang](https://github.com/z-huang/InnerTune) for InnerTune
+ [https://github.com/DD3Boh, https://github.com/mikooomich](https://github.com/OuterTune/OuterTune) for OuterTune
+ [https://github.com/mostafaalagamy](https://github.com/mostafaalagamy/Metrolist) for Metrolist
+ [https://github.com/Arturo254](https://github.com/Arturo254/OpenTune) for OpenTune
+
 
 ## Notes
 This Fork From Mojo Launcher
