@@ -167,6 +167,9 @@ public class DownloadFragment extends Fragment {
         view.findViewById(R.id.nav_resource).setOnClickListener(v -> setMode(MODE_RESOURCE));
         view.findViewById(R.id.nav_saves).setOnClickListener(v -> setMode(MODE_SAVES));
         view.findViewById(R.id.nav_shader).setOnClickListener(v -> setMode(MODE_SHADER));
+        // OptiFine dipasang lewat pemasang bawaan (daftar versi dari optifine.net), sama seperti di layar pilih profil
+        view.findViewById(R.id.nav_optifine).setOnClickListener(v ->
+                Tools.swapFragment(requireActivity(), OptiFineInstallFragment.class, OptiFineInstallFragment.TAG, null));
 
         setupGamePanel(view);
         setupContentPanel(view);

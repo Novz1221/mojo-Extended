@@ -5,6 +5,9 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -12,6 +15,8 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.RenderEffect;
+import android.graphics.RenderNode;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.ColorDrawable;
@@ -21,6 +26,7 @@ import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.PixelCopy;
 import android.view.SurfaceView;
@@ -73,6 +79,7 @@ public final class LauncherBackground {
     public static final String KEY_BLUR_RADIUS = "launcherBlurRadius";
     public static final String KEY_DIM = "launcherDim";
     public static final String KEY_GAME_BLUR = "gameBlur";
+    public static final String KEY_BLUR_TEXTURE = "launcherBlurTexture";
 
     private static final String FILE = "launcher_bg.mp4";
     private static final String TAG_LAYER = "mojo_launcher_bg_video";
@@ -218,8 +225,16 @@ public final class LauncherBackground {
         Backdrop b = sBackdrop;
         if (b != null) {
             b.dimAlpha = dimAlpha;
-            b.radius = Math.max(1, Math.round(p.getInt(KEY_BLUR_RADIUS, 25) / 8f));
+            tune(b, p);
         }
+        if (sGameBackdrop != null) tune(sGameBackdrop, p);
+    }
+
+    /** Kekuatan blur dan tekstur lanjutan dibaca dari pengaturan (berlaku langsung). */
+    private static void tune(Backdrop b, SharedPreferences p) {
+        b.strength = Math.max(5, Math.min(50, p.getInt(KEY_BLUR_RADIUS, 25)));
+        b.radius = Math.max(1, Math.round(b.strength / 8f));
+        b.texture = p.getBoolean(KEY_BLUR_TEXTURE, true);
     }
 
     private static LoadingScreenStyle.VideoLayer layerOf(Activity act) {
@@ -263,7 +278,7 @@ public final class LauncherBackground {
     public static void installGame(Activity act, ViewSource source, ViewSource... roots) {
         if (!isGameBlurOn(act)) return;
         final Backdrop bd = new Backdrop(source, 128, 100, true);
-        bd.radius = Math.max(1, Math.round(prefs(act).getInt(KEY_BLUR_RADIUS, 25) / 8f));
+        tune(bd, prefs(act));
         sGameBackdrop = bd;
         bd.start();
         final Env env = new Env(true, 0, bd, false);
@@ -321,6 +336,13 @@ public final class LauncherBackground {
         volatile boolean ready;
         volatile int radius = 4;
         volatile int dimAlpha;
+        volatile int strength = 25;
+        volatile boolean texture = true;
+        /** true = blur GPU real-time (Android 12+, sumber TextureView); false = foto kecil yang dikaburkan di CPU. */
+        volatile boolean live;
+        private boolean liveChecked;
+        private Choreographer.FrameCallback frameCb;
+        private int frameN;
         private Bitmap cap;
         private int[] px, cpx, tmp;
         private boolean running, pending;
@@ -345,12 +367,36 @@ public final class LauncherBackground {
         void start() {
             if (running) return;
             running = true;
-            handler.post(tick);
+            if (live) startFrames();
+            else handler.post(tick);
         }
 
         void stop() {
             running = false;
             handler.removeCallbacks(tick);
+            if (frameCb != null) Choreographer.getInstance().removeFrameCallback(frameCb);
+        }
+
+        /** Mode live: panel digambar ulang tiap 2 frame layar (~30 fps); blur dihitung GPU saat panel digambar. */
+        private void startFrames() {
+            if (frameCb == null) {
+                frameCb = t -> {
+                    if (!running || !live) return;
+                    frameN++;
+                    if ((frameN & 1) == 0 && anyClientShown()) invalidateClients();
+                    Choreographer.getInstance().postFrameCallback(frameCb);
+                };
+            }
+            Choreographer.getInstance().removeFrameCallback(frameCb);
+            Choreographer.getInstance().postFrameCallback(frameCb);
+        }
+
+        private void invalidateClients() {
+            for (int i = clients.size() - 1; i >= 0; i--) {
+                View v = clients.get(i).get();
+                if (v == null) clients.remove(i);
+                else if (v.isShown()) v.invalidate();
+            }
         }
 
         void register(View v) {
@@ -371,6 +417,14 @@ public final class LauncherBackground {
             long next = periodMs;
             try {
                 View src = source();
+                if (src != null && !liveChecked && src.getWidth() > 0 && src.getHeight() > 0) {
+                    liveChecked = true;
+                    live = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && src instanceof TextureView;
+                    if (live) {
+                        startFrames();
+                        return; // tidak perlu memotret layar: GPU menggambar blur langsung
+                    }
+                }
                 if (src != null && src.getWidth() > 0 && src.getHeight() > 0) {
                     if (gateVisible && !anyClientShown()) {
                         next = 250; // tidak ada panel yang terlihat: tidak perlu memotret layar
@@ -428,11 +482,7 @@ public final class LauncherBackground {
             }
             bmp.setPixels(px, 0, bw, 0, 0, bw, bh);
             ready = true;
-            for (int i = clients.size() - 1; i >= 0; i--) {
-                View v = clients.get(i).get();
-                if (v == null) clients.remove(i);
-                else if (v.isShown()) v.invalidate();
-            }
+            invalidateClients();
         }
 
         private static void box(int[] px, int start, int step, int n, int r, int[] tmp) {
@@ -458,6 +508,93 @@ public final class LauncherBackground {
 
     // ------------------------------------------------------------------ panel kaca
 
+    private static Paint sNoisePaint;
+
+    /** Tekstur butiran halus (grain) yang diulang; dibuat sekali. */
+    private static Paint noisePaint() {
+        if (sNoisePaint == null) {
+            Bitmap nb = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888);
+            java.util.Random rnd = new java.util.Random(7);
+            int[] px = new int[64 * 64];
+            for (int i = 0; i < px.length; i++) {
+                int a = rnd.nextInt(22);
+                int g = rnd.nextBoolean() ? 255 : 0;
+                px[i] = (a << 24) | (g << 16) | (g << 8) | g;
+            }
+            nb.setPixels(px, 0, 64, 0, 0, 64, 64);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setShader(new BitmapShader(nb, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT));
+            sNoisePaint = p;
+        }
+        return sNoisePaint;
+    }
+
+    /**
+     * Blur real-time di GPU (Android 12+): video digambar ulang tiap frame ke RenderNode kecil (1/4 ukuran)
+     * yang diberi RenderEffect blur, lalu diperbesar dan dipotong sesuai bentuk panel. Tidak ada foto layar.
+     * Dengan "tekstur lanjutan", warna ikut dibuat lebih hidup (saturasi + kecerahan) seperti blur flagship.
+     */
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
+    private static final class Live {
+        private static final int DOWN = 4;
+        private final RenderNode node = new RenderNode("mojo-glass");
+        private RenderEffect effect;
+        private float effRadius = -1f;
+        private boolean effTexture;
+
+        boolean draw(Canvas c, GlassDrawable g, Rect b, TextureView src) {
+            if (!c.isHardwareAccelerated() || !src.isAvailable()) return false;
+            Backdrop bd = g.bd;
+            float density = g.view.getResources().getDisplayMetrics().density;
+            float radiusPx = Math.max(2f, bd.strength * density * 0.9f);
+            float pad = Math.min(radiusPx * 1.6f, 240f);
+            g.view.getLocationOnScreen(g.la);
+            src.getLocationOnScreen(g.lb);
+            float rx = g.la[0] - g.lb[0], ry = g.la[1] - g.lb[1];
+            int nw = (int) Math.ceil((b.width() + 2 * pad) / DOWN);
+            int nh = (int) Math.ceil((b.height() + 2 * pad) / DOWN);
+            if (nw <= 0 || nh <= 0) return false;
+            node.setPosition(0, 0, nw, nh);
+            Canvas rc = node.beginRecording(nw, nh);
+            try {
+                rc.scale(1f / DOWN, 1f / DOWN);
+                rc.translate(-(rx - pad), -(ry - pad));
+                src.draw(rc); // lapisan tekstur video terbaru
+                if (bd.dimAlpha > 0) rc.drawColor(Color.argb(bd.dimAlpha, 0, 0, 0));
+            } finally {
+                node.endRecording();
+            }
+            updateEffect(radiusPx / DOWN, bd.texture);
+            node.setRenderEffect(effect);
+            c.save();
+            c.translate(b.left - pad, b.top - pad);
+            c.scale(DOWN, DOWN);
+            c.drawRenderNode(node);
+            c.restore();
+            return true;
+        }
+
+        private void updateEffect(float radius, boolean texture) {
+            if (effect != null && Math.abs(radius - effRadius) < 0.01f && texture == effTexture) return;
+            RenderEffect blur = RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP);
+            if (texture) {
+                ColorMatrix cm = new ColorMatrix();
+                cm.setSaturation(1.4f);
+                cm.postConcat(new ColorMatrix(new float[]{
+                        1.06f, 0, 0, 0, 6,
+                        0, 1.06f, 0, 0, 6,
+                        0, 0, 1.06f, 0, 6,
+                        0, 0, 0, 1, 0}));
+                RenderEffect color = RenderEffect.createColorFilterEffect(new ColorMatrixColorFilter(cm));
+                effect = RenderEffect.createChainEffect(color, blur);
+            } else {
+                effect = blur;
+            }
+            effRadius = radius;
+            effTexture = texture;
+        }
+    }
+
     /** Latar kaca: bagian buram video di belakang view + tint, kilau, dan tepi terang. */
     private static final class GlassDrawable extends Drawable {
         private final View view;
@@ -472,6 +609,8 @@ public final class LauncherBackground {
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint hl = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokeTex = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private Object liveState;
 
         GlassDrawable(View view, Backdrop bd, int tint, float[] radii) {
             this.view = view;
@@ -481,6 +620,8 @@ public final class LauncherBackground {
             stroke.setStyle(Paint.Style.STROKE);
             stroke.setStrokeWidth(Math.max(1f, view.getResources().getDisplayMetrics().density));
             stroke.setColor(0x38FFFFFF);
+            strokeTex.setStyle(Paint.Style.STROKE);
+            strokeTex.setStrokeWidth(Math.max(1f, view.getResources().getDisplayMetrics().density * 1.2f));
         }
 
         @Override
@@ -489,6 +630,8 @@ public final class LauncherBackground {
             path.reset();
             path.addRoundRect(rect, radii, Path.Direction.CW);
             hl.setShader(new LinearGradient(0, b.top, 0, b.bottom, 0x2EFFFFFF, 0x08FFFFFF, Shader.TileMode.CLAMP));
+            // tepi berkilau: terang di kiri-atas, memudar ke kanan-bawah (kesan cahaya mengenai kaca)
+            strokeTex.setShader(new LinearGradient(b.left, b.top, b.right, b.bottom, 0xA6FFFFFF, 0x1AFFFFFF, Shader.TileMode.CLAMP));
         }
 
         @Override
@@ -497,29 +640,40 @@ public final class LauncherBackground {
             if (b.isEmpty()) return;
             c.save();
             c.clipPath(path);
-            Bitmap bmp = bd.bmp;
-            View layer = bd.source();
-            if (bd.ready && bmp != null && layer != null && layer.getWidth() > 0 && layer.getHeight() > 0) {
-                view.getLocationOnScreen(la);
-                layer.getLocationOnScreen(lb);
-                float sx = (float) bmp.getWidth() / layer.getWidth();
-                float sy = (float) bmp.getHeight() / layer.getHeight();
-                float rx = la[0] - lb[0], ry = la[1] - lb[1];
-                int l = Math.max(0, Math.round(rx * sx)), t = Math.max(0, Math.round(ry * sy));
-                int r = Math.min(bmp.getWidth(), Math.round((rx + b.width()) * sx));
-                int bt = Math.min(bmp.getHeight(), Math.round((ry + b.height()) * sy));
-                if (r > l && bt > t) {
-                    src.set(l, t, r, bt);
-                    dst.set(b);
-                    c.drawBitmap(bmp, src, dst, bmpPaint);
+            boolean drawn = false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && bd.live) {
+                View srcView = bd.source();
+                if (srcView instanceof TextureView) {
+                    if (liveState == null) liveState = new Live();
+                    drawn = ((Live) liveState).draw(c, this, b, (TextureView) srcView);
                 }
             }
-            if (bd.dimAlpha > 0) c.drawColor(Color.argb(bd.dimAlpha, 0, 0, 0));
+            if (!drawn) {
+                Bitmap bmp = bd.bmp;
+                View layer = bd.source();
+                if (bd.ready && bmp != null && layer != null && layer.getWidth() > 0 && layer.getHeight() > 0) {
+                    view.getLocationOnScreen(la);
+                    layer.getLocationOnScreen(lb);
+                    float sx = (float) bmp.getWidth() / layer.getWidth();
+                    float sy = (float) bmp.getHeight() / layer.getHeight();
+                    float rx = la[0] - lb[0], ry = la[1] - lb[1];
+                    int l = Math.max(0, Math.round(rx * sx)), t = Math.max(0, Math.round(ry * sy));
+                    int r = Math.min(bmp.getWidth(), Math.round((rx + b.width()) * sx));
+                    int bt = Math.min(bmp.getHeight(), Math.round((ry + b.height()) * sy));
+                    if (r > l && bt > t) {
+                        src.set(l, t, r, bt);
+                        dst.set(b);
+                        c.drawBitmap(bmp, src, dst, bmpPaint);
+                    }
+                }
+                if (bd.dimAlpha > 0) c.drawColor(Color.argb(bd.dimAlpha, 0, 0, 0));
+            }
             fill.setColor(tint);
             c.drawPath(path, fill);
+            if (bd.texture) c.drawPath(path, noisePaint()); // butiran halus pada kaca
             c.drawPath(path, hl);
             c.restore();
-            c.drawPath(path, stroke);
+            c.drawPath(path, bd.texture ? strokeTex : stroke);
         }
 
         @Override
@@ -762,6 +916,19 @@ public final class LauncherBackground {
                 return true;
             });
             cat.addPreference(radiusPref);
+
+            SwitchPreferenceCompat texturePref = new SwitchPreferenceCompat(c);
+            texturePref.setKey(KEY_BLUR_TEXTURE);
+            texturePref.setDefaultValue(true);
+            texturePref.setTitle("Tekstur lanjutan");
+            texturePref.setSummary("Seperti blur flagship: warna lebih hidup, tepi kaca berkilau, dan butiran halus. "
+                    + "Matikan untuk blur polos yang lebih ringan.");
+            texturePref.setOnPreferenceChangeListener((p, v) -> {
+                p.getSharedPreferences().edit().putBoolean(KEY_BLUR_TEXTURE, (Boolean) v).apply();
+                refreshLive(fragment.requireActivity());
+                return true;
+            });
+            cat.addPreference(texturePref);
 
             SwitchPreferenceCompat gamePref = new SwitchPreferenceCompat(c);
             gamePref.setKey(KEY_GAME_BLUR);
