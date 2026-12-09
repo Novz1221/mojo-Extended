@@ -5,7 +5,13 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.os.SystemClock;
+
+import androidx.annotation.Nullable;
 import android.graphics.Matrix;
 import android.graphics.SurfaceTexture;
 import android.media.MediaPlayer;
@@ -42,7 +48,11 @@ import androidx.preference.PreferenceManager;
 import git.artdeell.mojo.MojoApplication;
 import git.artdeell.mojo.instances.Instance;
 import git.artdeell.mojo.instances.Instances;
+import com.kdt.mcgui.ProgressLayout;
+
 import git.artdeell.mojo.R;
+import git.artdeell.mojo.progresskeeper.ProgressKeeper;
+import git.artdeell.mojo.progresskeeper.ProgressListener;
 import git.artdeell.mojo.Tools;
 
 import java.io.File;
@@ -50,6 +60,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -155,6 +167,136 @@ public final class LoadingScreenStyle {
         return iv;
     }
 
+    // ------------------------------------------------------------------ splash "loading asli" gaya Mojang
+
+    /**
+     * Splash bawaan: logo Mojang Studios + bar progres, digambar langsung (bukan video). Bar mengikuti
+     * proses start launcher yang sebenarnya (ProgressKeeper: unpack runtime, ekstrak komponen, migrasi data,
+     * pasang driver). Tanpa proses berat, bar penuh dalam ~0,9 detik. Ukuran dan warna diukur dari klip asli
+     * (1600x720) dan diskalakan terhadap tinggi layar.
+     */
+    private static final class MojangSplash extends View {
+        static final int BG = 0xFF1A1D24;
+        private static final int TILE = 0xFF373737, TRACK = 0xFF86878A, FILL = 0xFFFFFFFF;
+        private static final String[] KEYS = {
+                ProgressLayout.UNPACK_RUNTIME, ProgressLayout.EXTRACT_COMPONENTS,
+                ProgressLayout.EXTRACT_SINGLE_FILES, ProgressLayout.DATA_MIGRATION, ProgressLayout.DRIVER_INSTALL};
+        private static final long MIN_MS = 900, MAX_MS = 10000, GRACE_MS = 400, HOLD_MS = 150;
+
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final RectF rect = new RectF();
+        private final Map<String, Integer> active = new HashMap<>();
+        private final ProgressListener[] listeners = new ProgressListener[KEYS.length];
+        private Bitmap logo;
+        private Runnable onDone;
+        private float shown;
+        private long t0, lastBusy;
+        private boolean finished;
+
+        MojangSplash(Context c) {
+            super(c);
+            try (InputStream in = c.getAssets().open("loading/mojang_logo.png")) {
+                logo = BitmapFactory.decodeStream(in);
+            } catch (IOException ignored) { }
+        }
+
+        void start(Runnable onDone) {
+            this.onDone = onDone;
+            t0 = lastBusy = SystemClock.uptimeMillis();
+            for (int i = 0; i < KEYS.length; i++) {
+                final String key = KEYS[i];
+                listeners[i] = new ProgressListener() {
+                    @Override
+                    public void onProgressStarted() {
+                        synchronized (active) {
+                            active.put(key, 0);
+                        }
+                    }
+
+                    @Override
+                    public void onProgressUpdated(int progress, int resid, Object... va) {
+                        synchronized (active) {
+                            active.put(key, Math.max(0, Math.min(100, progress)));
+                        }
+                    }
+
+                    @Override
+                    public void onProgressEnded() {
+                        synchronized (active) {
+                            active.remove(key);
+                        }
+                    }
+                };
+                ProgressKeeper.addListener(key, listeners[i]);
+            }
+            postInvalidateOnAnimation();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            super.onDetachedFromWindow();
+            for (int i = 0; i < KEYS.length; i++) {
+                if (listeners[i] != null) ProgressKeeper.removeListener(KEYS[i], listeners[i]);
+                listeners[i] = null;
+            }
+            if (logo != null) {
+                logo.recycle();
+                logo = null;
+            }
+        }
+
+        /** 0..1: rata-rata progres proses start yang sedang berjalan; 1 kalau tidak ada. */
+        private float realTarget(long now) {
+            synchronized (active) {
+                if (active.isEmpty()) return 1f;
+                lastBusy = now;
+                float sum = 0;
+                for (int v : active.values()) sum += v;
+                // jangan penuh sebelum prosesnya benar-benar selesai
+                return Math.min(0.97f, sum / active.size() / 100f);
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            long now = SystemClock.uptimeMillis();
+            if (!finished) {
+                float timeCap = Math.min(1f, (now - t0) / (float) MIN_MS); // bar selalu terisi halus minimal ~0,9 dtk
+                float goal = Math.min(realTarget(now), timeCap);
+                shown += (goal - shown) * 0.2f;
+                if (goal >= 1f && shown > 0.995f) shown = 1f;
+                boolean ready = shown >= 1f && now - lastBusy >= GRACE_MS;
+                if (ready || now - t0 > MAX_MS) {
+                    finished = true;
+                    postDelayed(onDone, HOLD_MS);
+                }
+            }
+            drawLogo(canvas);
+            if (!finished || shown < 1f) postInvalidateOnAnimation();
+        }
+
+        private void drawLogo(Canvas canvas) {
+            float u = getHeight() / 720f; // satuan: piksel pada klip asli 1600x720
+            float tw = 304 * u, th = 272 * u;
+            float left = (getWidth() - tw) / 2f, top = 224 * u;
+            paint.setColor(TILE);
+            rect.set(left, top, left + tw, top + th);
+            canvas.drawRoundRect(rect, 28 * u, 28 * u, paint);
+            if (logo != null) canvas.drawBitmap(logo, null, rect, paint);
+            // bar progres: 250 x 12, 22 di bawah kotak logo
+            float bl = left + 27 * u, bt = top + th + 22 * u, bw = 250 * u, bh = 12 * u;
+            paint.setColor(TRACK);
+            rect.set(bl, bt, bl + bw, bt + bh);
+            canvas.drawRoundRect(rect, bh / 2, bh / 2, paint);
+            float fw = Math.max(bh, bw * shown);
+            if (shown > 0.001f) {
+                paint.setColor(FILL);
+                rect.set(bl, bt, bl + fw, bt + bh);
+                canvas.drawRoundRect(rect, bh / 2, bh / 2, paint);
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ video loading
 
     public static File videoFile(Context c, int which) {
@@ -164,6 +306,13 @@ public final class LoadingScreenStyle {
     public static boolean hasVideo(Context c, int which) {
         File f = videoFile(c, which);
         return f.isFile() && f.length() > 0;
+    }
+
+    /** @return video splash buatan pengguna, atau null (lalu dipakai splash "loading asli" / gaya lain). */
+    @Nullable
+    static File splashVideoToPlay(Context c, boolean[] isDefault) {
+        isDefault[0] = false;
+        return hasVideo(c, VIDEO_SPLASH) ? videoFile(c, VIDEO_SPLASH) : null;
     }
 
     public static boolean clearVideo(Context c, int which) {
@@ -460,11 +609,16 @@ public final class LoadingScreenStyle {
         overlay.setClickable(true); // blokir sentuhan selama splash tampil
         overlay.setElevation(1000f); // di atas view lain yang punya elevation
 
-        final boolean video = hasVideo(activity, VIDEO_SPLASH);
+        final boolean[] isDefault = new boolean[1];
+        final File splashFile = splashVideoToPlay(activity, isDefault);
+        final boolean video = splashFile != null;
         int bg = ContextCompat.getColor(activity, R.color.m3_bg);
         ImageView img = null;
         String mode = effectiveMode(activity, p);
-        if (video) {
+        final boolean mojangStyle = !video && MODE_DEFAULT.equals(mode) && p.getString(KEY_TITLE, "").trim().isEmpty();
+        if (mojangStyle) {
+            bg = MojangSplash.BG;
+        } else if (video) {
             bg = Color.BLACK;
         } else if (MODE_COLOR.equals(mode)) {
             bg = parseColor(p);
@@ -493,9 +647,21 @@ public final class LoadingScreenStyle {
                     .start();
         };
 
+        if (mojangStyle) {
+            // loading asli: logo + bar progres yang mengikuti proses start launcher (unpack runtime dll)
+            MojangSplash splash = new MojangSplash(activity);
+            overlay.addView(splash, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            content.addView(overlay, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            splash.start(dismiss);
+            return;
+        }
+
         if (video) {
             // video penuh, diputar sekali; selesai / disentuh / lewat 12 detik = splash hilang
-            overlay.addView(new VideoLayer(activity, videoFile(activity, VIDEO_SPLASH), false, dismiss),
+            // video bawaan pendek, jadi diulang sampai batas waktu splash; video pengguna diputar sekali
+            overlay.addView(new VideoLayer(activity, splashFile, isDefault[0], dismiss),
                     new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             overlay.setOnClickListener(v -> dismiss.run());
             content.addView(overlay, new FrameLayout.LayoutParams(
