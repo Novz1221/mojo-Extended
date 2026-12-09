@@ -37,6 +37,11 @@ public class NewJREUtil {
             "https://github.com/MojoLauncher/android-openjdk-build-multiarch/releases/download/rolling/jre8-pojav.zip";
     private static final String JRE8_NAME = "Internal";
 
+    // Java 25 diunduh dari release GitHub ini (bukan dari mojolauncher.github.io/jre-download).
+    // Isi zip: version, universal.tar.xz, bin-<arsitektur>.tar.xz (saat ini hanya bin-arm64).
+    private static final String JRE25_ZIP_URL =
+            "https://github.com/Novz1221/jre25-nopolly/releases/download/jre/jre25.zip";
+
     private static ZipEntry findZipEntry(ZipFile zip, String name) {
         Enumeration<? extends ZipEntry> entries = zip.entries();
         while (entries.hasMoreElements()) {
@@ -47,26 +52,30 @@ public class NewJREUtil {
     }
 
     private static void installJre8FromRelease() throws RuntimeSelectionException {
+        installJreFromRelease(JRE8_ZIP_URL, JRE8_NAME, 8);
+    }
+
+    private static void installJreFromRelease(String zipUrl, String runtimeName, int majorVersion) throws RuntimeSelectionException {
         File zipCache = null;
         try {
-            zipCache = File.createTempFile("jre8-install-", ".zip", Tools.DIR_CACHE);
-            DownloadUtils.downloadFileMonitored(JRE8_ZIP_URL, zipCache, new byte[8192],
+            zipCache = File.createTempFile("jre" + majorVersion + "-install-", ".zip", Tools.DIR_CACHE);
+            DownloadUtils.downloadFileMonitored(zipUrl, zipCache, new byte[8192],
                     new DownloaderProgressWrapper(R.string.downloading_java_runtime_uni, ProgressLayout.UNPACK_RUNTIME));
             try (ZipFile zip = new ZipFile(zipCache)) {
                 ZipEntry universal = findZipEntry(zip, "universal.tar.xz");
                 ZipEntry platform = findZipEntry(zip, "bin-" + archAsString(Tools.DEVICE_ARCHITECTURE) + ".tar.xz");
                 ZipEntry versionEntry = findZipEntry(zip, "version");
-                if (universal == null || platform == null) throw new IOException("Isi jre8-pojav.zip tidak lengkap");
-                String version = versionEntry != null ? Tools.read(zip.getInputStream(versionEntry)).trim() : "jre8";
+                if (universal == null || platform == null) throw new IOException("Isi zip JRE " + majorVersion + " tidak lengkap (butuh universal.tar.xz dan bin-" + archAsString(Tools.DEVICE_ARCHITECTURE) + ".tar.xz)");
+                String version = versionEntry != null ? Tools.read(zip.getInputStream(versionEntry)).trim() : "jre" + majorVersion;
                 try (InputStream universalIn = zip.getInputStream(universal);
                      InputStream platformIn = zip.getInputStream(platform)) {
-                    MultiRTUtils.installRuntimeNamedBinpack(universalIn, platformIn, JRE8_NAME, version);
+                    MultiRTUtils.installRuntimeNamedBinpack(universalIn, platformIn, runtimeName, version);
                 }
-                MultiRTUtils.postPrepare(JRE8_NAME);
-                MultiRTUtils.forceReread(JRE8_NAME);
+                MultiRTUtils.postPrepare(runtimeName);
+                MultiRTUtils.forceReread(runtimeName);
             }
         } catch (IOException e) {
-            RuntimeSelectionException ex = new RuntimeSelectionException(RuntimeSelectionException.RUNTIME_STATE_INSTALLATION_FAILED, 8);
+            RuntimeSelectionException ex = new RuntimeSelectionException(RuntimeSelectionException.RUNTIME_STATE_INSTALLATION_FAILED, majorVersion);
             ex.initCause(e);
             throw ex;
         } finally {
@@ -93,6 +102,14 @@ public class NewJREUtil {
     private static void checkInternalRuntime(AssetManager assetManager, InternalRuntime internalRuntime) throws RuntimeSelectionException {
         String remote_runtime_version;
         String installed_runtime_version = MultiRTUtils.readInternalRuntimeVersion(internalRuntime.name);
+        // Java 25 dipasang dari release GitHub (zip). Kalau sudah terpasang, tidak perlu cek/unduh lagi.
+        // Untuk memperbarui, hapus runtime "Internal-25" dari pengaturan runtime lalu jalankan game lagi.
+        if (internalRuntime == InternalRuntime.JRE_25) {
+            if (installed_runtime_version == null) {
+                installJreFromRelease(JRE25_ZIP_URL, internalRuntime.name, 25);
+            }
+            return;
+        }
         if(installed_runtime_version != null && checkLastUpdateTime(internalRuntime)) return;
         try {
             remote_runtime_version = getRemoteRuntimeVersion(internalRuntime);
